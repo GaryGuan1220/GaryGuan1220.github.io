@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ReOwn 管理后台</title>
   <link rel="stylesheet" href="service-commerce.css?v=20261106-runtime-sync" />
-  <link rel="stylesheet" href="service-dispatch.css?v=20261106-runtime-sync" />
+  <link rel="stylesheet" href="service-dispatch.css?v=20261115-market-review" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
   <link rel="stylesheet" href="service-field.css?v=20261106-runtime-sync">
@@ -53,13 +53,16 @@
         <nav class="py-4" aria-label="管理功能">
           <p class="px-5 mb-2 text-xs text-gray-500">日常处理</p>
           <a href="#" onclick="showSection('dashboard')" class="menu-item active"><i class="fas fa-chart-line mr-3"></i>数据统计</a>
+          <a href="#" onclick="showSection('offline')" class="menu-item"><i class="fas fa-truck-fast mr-3"></i>平台配送与线下服务</a>
           <a href="#" onclick="showSection('listingReview')" class="menu-item"><i class="fas fa-clipboard-check mr-3"></i>发布审核</a>
           <a href="#" onclick="showSection('reports')" class="menu-item"><i class="fas fa-flag mr-3"></i>举报处理</a>
           <a href="#" onclick="showSection('disputes')" class="menu-item"><i class="fas fa-scale-balanced mr-3"></i>纠纷处理</a>
           <a href="#" onclick="showSection('feedbacks')" class="menu-item"><i class="fas fa-bug mr-3"></i>反馈管理</a>
+          <a href="#" onclick="showSection('supportChat')" class="menu-item"><i class="fas fa-comments mr-3"></i>客服消息 <span id="supportUnreadBadge" hidden class="text-xs font-semibold"></span></a>
           <a href="#" onclick="showSection('users')" class="menu-item"><i class="fas fa-users mr-3"></i>用户管理</a>
           <a href="#" onclick="showSection('items')" class="menu-item"><i class="fas fa-box mr-3"></i>商品管理</a>
           <a href="#" onclick="showSection('orders')" class="menu-item"><i class="fas fa-receipt mr-3"></i>订单管理</a>
+          <a href="#" onclick="showSection('orderSupplements')" class="menu-item"><i class="fas fa-receipt mr-3"></i>卖家补差复核<span id="supplementReminderBadge" class="ml-2 rounded bg-red-100 px-2 py-1 text-xs font-semibold text-red-800" hidden></span></a>
           <a href="#" onclick="showSection('serviceDispatch')" class="menu-item"><i class="fas fa-truck mr-3"></i>服务申请与调度</a>
           <a href="#" onclick="showSection('serviceResources')" class="menu-item"><i class="fas fa-people-carry mr-3"></i>工作端与仓位容量</a>
           <a href="#" onclick="showSection('serviceWarehouse')" class="menu-item">仓库实物与交接</a>
@@ -74,7 +77,6 @@
           </details>
           <details class="nav-group mt-2"><summary class="px-5 py-2 cursor-pointer text-sm text-gray-600">历史记录与权益</summary>
           <a href="#" onclick="showSection('transactions')" class="menu-item"><i class="fas fa-money-bill-wave mr-3"></i>交易管理</a>
-          <a href="#" onclick="showSection('offline')" class="menu-item"><i class="fas fa-truck-fast mr-3"></i>线下服务</a>
           <a href="#" onclick="showSection('commercialization')" class="menu-item"><i class="fas fa-coins mr-3"></i>商业化管理</a>
           <a href="#" onclick="showSection('withdrawals')" class="menu-item"><i class="fas fa-university mr-3"></i>提现管理</a>
           </details>
@@ -134,27 +136,38 @@
             <div class="card"><p class="label">总用户数</p><p id="totalUsers" class="metric">-</p></div>
             <div class="card"><p class="label">活跃商品</p><p id="activeItems" class="metric">-</p></div>
             <div class="card"><p class="label">总订单数</p><p id="totalOrders" class="metric">-</p></div>
-            <div class="card"><p class="label">总交易额</p><p id="totalRevenue" class="metric">-</p></div>
-            <div class="card"><p class="label">待处理举报</p><p id="pendingReports" class="metric">-</p></div>
-            <div class="card"><p class="label">待处理反馈</p><p id="pendingFeedbacks" class="metric">-</p></div>
+            <div class="card"><p class="label">已成交商品总额</p><p id="totalRevenue" class="metric">-</p></div>
+            <div class="card"><p class="label">已成交订单内买家运费</p><p id="buyerDeliveryFees" class="metric">-</p></div>
+            <div class="card"><p class="label">已成交订单买家应付总额（含订单内运费）</p><p id="buyerPayableTotal" class="metric">-</p></div>
+            <button type="button" onclick="openSectionWithPreset('reports', 'pending')" class="card text-left"><span class="label block">待处理举报</span><span id="pendingReports" class="metric block">-</span></button>
+            <button type="button" onclick="openSectionWithPreset('feedbacks', 'pending')" class="card text-left"><span class="label block">待处理反馈</span><span id="pendingFeedbacks" class="metric block">-</span></button>
+          </div>
+
+          <div class="card mb-6" aria-labelledby="listingActivityHeading">
+            <p id="listingActivityHeading" class="font-semibold mb-1">近 7 天全平台商品表现</p>
+            <p class="text-xs text-gray-500 mb-3">按商品去重。咨询包含从商品页发出的文字消息及正式议价。自取统计包含已确认时间、仍有效或已完成的订单。</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4" aria-live="polite">
+              <div><p class="label">收到咨询或议价的商品</p><p id="inquiredItemCount" class="metric-sm">-</p></div>
+              <div><p class="label">已约自取的商品</p><p id="scheduledPickupItemCount" class="metric-sm">-</p></div>
+            </div>
           </div>
 
           <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 gap-4 mb-6">
             <div class="card"><p class="label">今日新增用户</p><p id="todayUsers" class="metric-sm">-</p></div>
             <div class="card"><p class="label">今日新增订单</p><p id="todayOrders" class="metric-sm">-</p></div>
-            <div class="card"><p class="label">待处理取消订单</p><p id="pendingDisputeOrders" class="metric-sm">-</p></div>
+            <div class="card"><p class="label">待处理订单异常</p><p id="pendingDisputeOrders" class="metric-sm">-</p></div>
             <div class="card"><p class="label">今日新增商品</p><p id="todayItems" class="metric-sm">-</p></div>
-            <div class="card"><p class="label">今日成交额</p><p id="todayDealAmount" class="metric-sm">-</p></div>
+            <div class="card"><p class="label">今日成交商品额</p><p id="todayDealAmount" class="metric-sm">-</p></div>
             <div class="card"><p class="label">今日完成交易</p><p id="todayCompletedTrades" class="metric-sm">-</p></div>
           </div>
 
           <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 gap-4 mb-6">
             <div class="card"><p class="label">待处理纠纷</p><p id="pendingDisputes" class="metric-sm">-</p></div>
-            <div class="card"><p class="label">待审核商品</p><p id="pendingReviewItems" class="metric-sm">-</p></div>
+            <button type="button" onclick="ServiceCommerceAdmin.openReviewQueue()" class="card text-left"><span class="label block">待审核商品</span><span id="pendingReviewItems" class="metric-sm block">-</span></button>
             <div class="card"><p class="label">置顶中商品</p><p id="pinnedItems" class="metric-sm">-</p></div>
-            <div class="card"><p class="label">置顶收入</p><p id="pinRevenue" class="metric-sm">-</p></div>
+            <div class="card"><button hidden type="button" id="undatedIncome" class="text-xs text-amber-700 underline" onclick="openSectionWithPreset('commercialization','undated')"></button><p class="label">置顶收入</p><p id="pinRevenue" class="metric-sm">-</p></div>
             <div class="card"><p class="label">会员收入</p><p id="membershipRevenue" class="metric-sm">-</p></div>
-            <div class="card"><p class="label">线下服务待处理</p><p id="offlineServicePendingCount" class="metric-sm">-</p></div>
+            <button type="button" onclick="openSectionWithPreset('offline', 'pending')" class="card text-left"><span class="label block">线下服务待处理</span><span id="offlineServicePendingCount" class="metric-sm block">-</span></button>
             <div class="card"><p class="label">待处理提现</p><p id="pendingWithdrawals" class="metric-sm">-</p><p id="pendingWithdrawalAmount" class="text-xs text-gray-500 mt-1">-</p></div>
           </div>
 
@@ -172,9 +185,8 @@
         <section id="deletionReviewSection" class="section hidden">
           <div class="section-header">
             <h2 class="title">注销核查</h2>
-            <button type="button" onclick="loadErasureRequests(1)" class="btn-gray">刷新清理队列</button>
+            <button type="button" onclick="showSection('deletionReview')" class="btn-gray">刷新</button>
           </div>
-          <p class="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 mb-4">优先处理已注销账号的剩余图片。历史核查入口已收起；不能仅凭勾选标记清理完成。</p>
           <div class="card mb-6">
             <div class="section-header"><h3 class="font-semibold text-lg">已注销账号的图片清理</h3>
               <button type="button" onclick="loadErasureRequests(1)" class="btn-gray">查看待处理</button></div>
@@ -183,15 +195,16 @@
             <div id="erasureRequests" class="space-y-3 mt-3"></div>
             <div id="erasurePagination" class="flex gap-2 mt-3"></div>
           </div>
-          <details id="legacyDeletionTools" class="card mt-4">
-            <summary class="cursor-pointer font-semibold">旧版核查入口（当前未开放）</summary>
-            <p class="text-sm text-gray-600 my-3">以下为旧流程，仅供需要时核查；未开放提示不影响上方现用清理队列。</p>
-            <button type="button" onclick="loadDeletionRequests(1)" class="btn-gray">读取旧版申请</button>
+          <p id="reviewHistoryStatus" role="status" aria-live="polite"></p>
+          <div class="card mt-4" data-review-records="requests" hidden>
+            <h3 class="font-semibold text-lg">注销申请记录</h3>
+            <button type="button" onclick="loadDeletionRequests(1)" class="btn-gray">查看已登记申请</button>
           <p id="deletionReviewStatus" role="status" aria-live="polite" class="text-sm text-gray-600 mb-4"></p>
           <div id="deletionRequestsList" class="space-y-3"></div>
           <div id="deletionRequestsPagination" class="flex gap-2 mt-4"></div>
           <div id="deletionPlanDetail" role="region" aria-label="注销核查预览" aria-live="polite" class="mt-6"></div>
-          <div class="mt-8 border-t pt-6">
+          </div>
+          <div class="card mt-4" data-review-records="jobs" hidden>
             <div class="section-header"><h3 class="font-semibold text-lg">处理任务记录</h3>
               <button type="button" onclick="loadDeletionJobs(1)" class="btn-gray">查看任务记录</button></div>
             <p class="text-sm text-gray-600 mb-3">查看排队、暂停和处理进度。线上资料移除后，仍需核实备份处理。</p>
@@ -199,7 +212,7 @@
             <div id="deletionJobsList" class="space-y-3"></div>
             <div id="deletionJobsPagination" class="flex gap-2 mt-4"></div>
           </div>
-          <div class="mt-8 border-t pt-6">
+          <div class="card mt-4" data-review-records="holds" hidden>
             <div class="section-header"><h3 class="font-semibold text-lg">资料保全登记</h3>
               <button type="button" onclick="loadRetentionHolds(1)" class="btn-gray">查看保全登记</button></div>
             <p class="text-sm text-gray-600 mb-3">查看需继续保留的具体资料和复核时间。解除保全后仍需核查原保留期限及其他保全事项。</p>
@@ -207,7 +220,7 @@
             <div id="retentionHoldsList" class="space-y-3"></div>
             <div id="retentionHoldsPagination" class="flex gap-2 mt-4"></div>
           </div>
-          <div class="mt-8 border-t pt-6">
+          <div class="card mt-4" data-review-records="messages" hidden>
             <div class="section-header"><h3 class="font-semibold text-lg">消息内容清理记录</h3>
               <button type="button" onclick="loadContentCleanups(1)" class="btn-gray">查看消息清理记录</button></div>
             <p class="text-sm text-gray-600 mb-3">正文清理不代表账号注销完成。关联图片会保留核查，缓存与备份仍需分别处理。</p>
@@ -216,7 +229,7 @@
             <div id="contentCleanupsPagination" class="flex gap-2 mt-4"></div>
             <div id="contentMediaDetail" role="region" aria-label="关联图片核查" aria-live="polite" class="mt-4"></div>
           </div>
-          <div class="mt-8 border-t pt-6">
+          <div class="card mt-4" data-review-records="uploads" hidden>
             <div class="section-header"><h3 class="font-semibold text-lg">图片上传登记</h3>
               <button type="button" onclick="loadMediaUploads(1)" class="btn-gray">查看图片上传登记</button></div>
             <p class="text-sm text-gray-600 mb-3">查看上传结果及已登记的使用位置。没有使用位置，也需要核查后才能清理。</p>
@@ -224,7 +237,20 @@
             <div id="mediaUploadsList" class="space-y-3"></div>
             <div id="mediaUploadsPagination" class="flex gap-2 mt-4"></div>
           </div>
-          </details>
+
+        </section>
+
+        <section id="supportChatSection" class="section hidden">
+          <div class="section-header"><h2 class="title">客服消息</h2><button class="btn-gray" onclick="showSection('users')">从用户管理发起对话</button></div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="card"><h3 class="font-semibold mb-2">最近会话</h3><div id="supportThreads" class="space-y-2"></div><button id="supportMoreThreads" hidden class="btn-gray mt-2">更早会话</button></div>
+            <div class="card md:col-span-2"><h3 id="supportTarget" class="font-semibold mb-2">选择用户开始对话</h3>
+              <button id="supportOlder" hidden class="btn-gray">更早消息</button><div id="supportMessages" class="space-y-3 overflow-y-auto my-3" style="max-height:55vh"></div>
+              <form id="supportComposer" hidden><label for="supportBody">发给该用户</label><textarea id="supportBody" maxlength="2000" rows="2" class="input w-full" required></textarea>
+                <button id="supportSend" class="btn-red mt-2" type="submit">发送</button></form>
+              <p id="supportStatus" role="status" class="mt-2 text-sm text-gray-600"></p>
+            </div>
+          </div>
         </section>
 
         <section id="usersSection" class="section hidden">
@@ -327,7 +353,7 @@
 
           <div class="card p-4 mb-4 grid grid-cols-1 xl:grid-cols-8 gap-3">
             <select id="reportStatus" class="input">
-              <option value="">全部状态</option>
+              <option value="">全部状态</option><option value="unresolved">未结案（待处理或审核中）</option>
               <option value="PENDING">待处理</option>
               <option value="HANDLED">已处理</option>
               <option value="REJECTED">已拒绝</option>
@@ -391,6 +417,7 @@
             </select>
             <select id="feedbackStatus" class="input">
               <option value="">全部状态</option>
+              <option value="unresolved">全部未结案</option>
               <option value="pending">待处理</option>
               <option value="in_progress">处理中</option>
               <option value="need_more_info">待补充信息</option>
@@ -403,6 +430,7 @@
             </select>
             <select id="feedbackPriority" class="input">
               <option value="">全部优先级</option>
+              <option value="urgent_group">高和紧急</option>
               <option value="low">低</option>
               <option value="medium">中</option>
               <option value="high">高</option>
@@ -458,7 +486,6 @@
               <option value="SOLD">已售出</option>
               <option value="PAUSED">已暂停</option>
               <option value="WITHDRAWN">已下架</option>
-              <option value="PENDING_REVIEW">旧版待审核</option>
               <option value="REJECTED">已拒绝</option>
               <option value="REMOVED_BY_ADMIN">管理员移除</option>
             </select>
@@ -528,6 +555,7 @@
             </select>
             <select id="orderHasDispute" class="input">
               <option value="">纠纷任意</option>
+              <option value="open">待处理异常</option>
               <option value="true">有纠纷</option>
               <option value="false">无纠纷</option>
             </select>
@@ -653,7 +681,7 @@
 
         <section id="offlineSection" class="section hidden">
           <div class="section-header">
-            <h2 class="title">线下服务管理</h2>
+            <h2 class="title">平台配送与线下服务</h2>
             <div class="flex gap-2">
               <button onclick="clearSectionFilters('offline')" class="btn-gray">清空筛选</button>
               <button onclick="loadOfflineSection()" class="btn-dark">刷新</button>
@@ -682,7 +710,8 @@
             <div class="card p-4 mb-3 grid grid-cols-1 xl:grid-cols-8 gap-3">
               <input id="movingKeyword" type="text" placeholder="地址/联系人/备注" class="input xl:col-span-2" />
               <select id="movingStatus" class="input">
-                <option value="">全部状态</option>
+                <option value="">全部状态</option><option value="unresolved">待处理服务（含待报价）</option>
+                <option value="WAITING_PLATFORM_DELIVERY_QUOTE">平台配送 · 待报价</option>
                 <option value="PENDING">待处理</option>
                 <option value="CONFIRMED">已确认</option>
                 <option value="IN_PROGRESS">进行中</option>
@@ -714,8 +743,8 @@
             <div id="movingWorkflowPanel" class="card p-4 mb-3 border border-red-100">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div>
-                  <h4 class="text-lg font-semibold">配送/搬运记录（只读）</h4>
-                  <p class="text-xs text-gray-500">当前 V1 不提供配送、搬运或仓储状态推进；记录仅用于审计和历史查看。</p>
+                  <h4 class="text-lg font-semibold">历史搬运记录（只读）</h4>
+                  <p class="text-xs text-gray-500">历史搬运记录可在这里查看。平台配送的报价、派单和拒收处理在下方对应订单操作。</p>
                 </div>
                 <button onclick="resetMovingWorkflowPanel()" class="btn-gray">清空选择</button>
               </div>
@@ -829,6 +858,21 @@
               </div>
             </div>
 
+            <section id="dailyRoutePanel" class="rounded border p-3 mb-3">
+              <h3 class="font-semibold">按日安排平台配送</h3>
+              <label>阿德莱德日期 <input type="date" id="deliveryRouteDay" onchange="clearDailyRoute()"></label>
+              <label>配送员编号 <input type="number" min="1" id="deliveryRouteDriver" placeholder="留空预排未派单" onchange="clearDailyRoute()"></label>
+              <label>默认每站装卸分钟（仓库拼单按已确认报价） <input type="number" min="0" max="180" id="deliveryRouteHandling" value="15" onchange="clearDailyRoute()"></label>
+              <button type="button" class="btn-secondary" onclick="previewDailyRoute()">查看当日路线</button>
+              <button type="button" class="btn-secondary" onclick="previewDailyRoute(true)">重新规划取送顺序</button>
+              <button type="button" class="btn-secondary" id="saveDeliveryDayRoute" disabled onclick="commitDailyRoute()">保存司机次日路线</button>
+              <details><summary>阿德莱德仓库地址 · 每日路线起点与中转</summary>
+              <form onsubmit="saveDispatchHub(event)"><label>司机实际出入口地址 <input id="dispatchHubAddress" required minlength="5"></label>
+              <label>纬度 <input id="dispatchHubLat" type="number" min="-90" max="90" step="any" required></label>
+              <label>经度 <input id="dispatchHubLon" type="number" min="-180" max="180" step="any" required></label>
+              <button type="submit">保存仓库位置</button><output id="dispatchHubStatus" aria-live="polite"></output></form></details>
+              <div id="deliveryRouteResult" aria-live="polite"></div>
+            </section>
             <div id="movingServicesList" class="space-y-3"></div>
             <div class="pagination-wrap">
               <div class="text-sm text-gray-600">共 <span id="movingTotalCount">0</span> 条</div>
@@ -846,8 +890,8 @@
               <select id="storageStatus" class="input">
                 <option value="">全部状态</option>
                 <option value="PENDING">待处理</option>
-                <option value="ACTIVE">在售</option>
-                <option value="EXPIRED">已过期</option>
+                <option value="ACTIVE">在库</option>
+                <option value="EXPIRED">仓期已到</option>
                 <option value="COMPLETED">已完成</option>
               </select>
               <input id="storageDateFrom" type="date" class="input" />
@@ -864,10 +908,11 @@
           </div>
 
           <div>
-            <h3 class="text-xl font-bold mb-3">回收/寄卖</h3>
+            <h3 class="text-xl font-bold mb-3">寄存、寄卖和回收单据</h3>
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4"><section><h4>寄存候选单</h4><div id="storageCandidatesList"></div></section><section><h4>寄卖单</h4><div id="consignApplicationsList"></div></section><section><h4>回收单</h4><div id="buyoutApplicationsList"></div></section></div>
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
               <div>
-                <h4 class="font-semibold mb-2">回收候选商品</h4>
+                <h4 class="font-semibold mb-2">已回收商品</h4>
                 <div id="recycleItemsList" class="space-y-3"></div>
               </div>
               <div>
@@ -940,7 +985,16 @@
             <div class="card"><p class="label">会员收入</p><p id="bizMembershipRevenue" class="metric-sm">-</p></div>
             <div class="card"><p class="label">活跃会员</p><p id="bizActiveMembers" class="metric-sm">-</p></div>
             <div class="card"><p class="label">待处理支付</p><p id="bizPendingOrders" class="metric-sm">-</p></div>
-            <div class="card"><p class="label">奖励记录总数</p><p id="bizRewardsCount" class="metric-sm">-</p></div>
+            <div class="card"><p class="label">反馈奖励记录</p><p id="bizRewardsCount" class="metric-sm">-</p></div>
+          </div>
+
+          <div class="card mb-6">
+            <h3 class="font-semibold mb-2">前期活动名额</h3>
+            <dl class="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div><dt>已发买家券</dt><dd id="launchBuyerUsage">—</dd></div>
+              <div><dt>已计入卖家成交</dt><dd id="launchSellerUsage">—</dd></div>
+              <div><dt>已占用提现减免名额</dt><dd id="launchWithdrawalUsage">—</dd></div>
+            </dl>
           </div>
 
           <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
@@ -953,6 +1007,8 @@
                 <input id="pinOrderSearch" class="input md:col-span-2" placeholder="订单ID/商品ID/用户ID" />
                 <select id="pinOrderStatus" class="input">
                   <option value="">全部状态</option>
+                  <option value="EXCEPTIONS">支付异常（看板所选日期）</option>
+                  <option value="UNDATED">收款日期待核对</option>
                   <option value="PENDING">待处理</option>
                   <option value="PAID">已付款</option>
                   <option value="FAILED">失败</option>
@@ -976,6 +1032,7 @@
                 <input id="membershipSearch" class="input md:col-span-2" placeholder="用户ID/订单ID" />
                 <select id="membershipStatus" class="input">
                   <option value="">全部状态</option>
+                  <option value="UNDATED">收款日期待核对</option>
                   <option value="PAID">已付款</option>
                   <option value="PENDING">待处理</option>
                 </select>
@@ -1004,6 +1061,40 @@
               <div id="rewardRecordsPagination" class="pagination"></div>
             </div>
           </div>
+        </section>
+
+        <section id="orderSupplementsSection" class="section hidden">
+          <div class="section-header">
+            <h2 class="title">卖家补差复核</h2>
+            <button type="button" onclick="loadSupplementReviewQueues()" class="btn-dark">刷新</button>
+          </div>
+          <p id="supplementReminderBanner" class="mb-4 rounded border border-red-200 bg-red-50 p-3 font-semibold text-red-800" role="status" hidden></p>
+          <form class="flex flex-wrap gap-3 mb-4" onsubmit="event.preventDefault(); loadOrderSupplements();">
+            <input id="supplementOrderId" type="number" min="1" placeholder="订单编号" aria-label="订单编号" class="input">
+            <select id="supplementStatus" aria-label="补差状态" class="input">
+              <option value="PENDING_REVIEW">待人工复核</option>
+              <option value="APPROVED">已入卖家账户</option>
+              <option value="RECOVERY_REQUIRED">退款后待追回</option>
+              <option value="REFUNDED">已退回</option>
+              <option value="RESERVED">待确认收货</option>
+              <option value="ALL">全部状态</option>
+            </select>
+            <button class="btn-dark">筛选</button>
+          </form>
+          <div id="orderSupplementRows" aria-live="polite" class="space-y-2"></div>
+          <div id="orderSupplementPages" class="pagination"></div>
+
+          <h3 class="font-semibold mt-6 mb-3">寄卖抵扣补差</h3>
+          <form class="flex flex-wrap gap-3 mb-4" onsubmit="event.preventDefault(); loadConsignmentSupplements();">
+            <select id="consignmentSupplementStatus" aria-label="寄卖补差状态" class="input">
+              <option value="PENDING_REVIEW">待人工复核</option>
+              <option value="APPROVED">已审核或结清</option>
+            </select>
+            <button class="btn-dark">筛选</button>
+          </form>
+          <div id="consignmentSupplementRows" aria-live="polite" class="space-y-2"></div>
+          <div id="consignmentSupplementPages" class="pagination"></div>
+
         </section>
 
         <section id="withdrawalsSection" class="section hidden">
@@ -1124,12 +1215,13 @@
     <div id="detailDrawerBody" class="p-4 space-y-3 text-sm"></div>
   </aside>
 
-  <script src="app.js?v=20261107-operations"></script>
-  <script src="service-commerce.js?v=20261111-six-fixes"></script>
-  <script src="service-quote-assist.js?v=20261107"></script>
-  <script src="service-dispatch.js?v=20261106-runtime-sync"></script>
-  <script src="service-operations.js?v=20261106-operations"></script>
-  <script src="service-field.js?v=20261106-runtime-sync"></script>
+  <script src="app.js?v=20261128-current-admin"></script>
+  <script src="support-chat.js?v=20261128-current-admin"></script>
+  <script src="service-commerce.js?v=20261118-consignment-review"></script>
+  <script src="service-quote-assist.js?v=20261118-warehouse-quote"></script>
+  <script src="service-dispatch.js?v=20261119-warehouse-quote"></script>
+  <script src="service-operations.js?v=20261122-dispatch"></script>
+  <script src="service-field.js?v=20261114-pricing"></script>
   <script src="service-warehouse.js?v=20261107"></script>
   <script src="service-resources.js?v=20261106-runtime-sync"></script>
 </body>

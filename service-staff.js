@@ -1,6 +1,10 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),uid=()=>crypto.randomUUID();
-const local=['localhost','127.0.0.1'].includes(location.hostname),base=local?(location.port==='8801'?location.origin:'http://localhost:8080'):'https://campus-reuse-backend-production.up.railway.app',labels={DISPATCH:'调度',FINANCE:'财务',APPROVER:'独立复核'},states={CONFIRMED:'预约已确认',PROPOSED:'待复核',APPROVED:'已批准',CLOSED:'已核清',PENDING:'待核对',UNKNOWN:'结果未明',PROOF_RECORDED:'凭证待确认',CANCELLED:'已取消',REJECTED:'已退回',ASSIGNED:'已派单',ACCEPTED:'已接受',DELIVERED:'已交付'};
+const testHost='reown-staging-api-reown-test.up.railway.app';
+const test=location.hostname===testHost||document.documentElement?.dataset?.reownEnvironment==='reown-test';
+const local=['localhost','127.0.0.1'].includes(location.hostname);
+const base=test?'https://'+testHost:local?(location.port==='8801'?location.origin:'http://localhost:8080'):'https://campus-reuse-backend-production.up.railway.app';
+const labels={DISPATCH:'调度',FINANCE:'财务',APPROVER:'独立复核'},states={CONFIRMED:'预约已确认',PROPOSED:'待复核',APPROVED:'已批准',CLOSED:'已核清',PENDING:'待核对',UNKNOWN:'结果未明',PROOF_RECORDED:'凭证待确认',CANCELLED:'已取消',REJECTED:'已退回',ASSIGNED:'已派单',ACCEPTED:'已接受',DELIVERED:'已交付'};
 let bookingMode=false;
 let token=sessionStorage.getItem('reownStaffToken')||'',me=null,cursor=null,targetCursor=null,record=null,busy=false,epoch=0,receipt=null,photos=[],urls=[];
 const message=s=>{$('status').textContent=s;},receiptKey=()=>`reownStaffReceipt-${me?.id}`;
