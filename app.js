@@ -38,6 +38,7 @@ const state = {
     withdrawals: 1,
   },
   selectedReportIds: new Set(),
+  reportTargetTypes: new Map(),
   selectedUserIds: new Set(),
   selectedItemIds: new Set(),
   selectedMovingIds: new Set(),
@@ -58,7 +59,7 @@ const state = {
 };
 
 const listingReviewState = { generation: 0, controllers: new Set(), urls: new Set(), busy: false, view: 'CURRENT' };
-const paymentsUnavailableMessage = '线上支付、充值、提现和付费权益购买暂未开放。历史记录只读，赠送权益不收款。';
+const paymentsUnavailableMessage = '普通线上支付和充值暂未开放。历史记录只读，赠送权益不收款。';
 
 function clearListingReview() {
   listingReviewState.generation++;
@@ -564,22 +565,49 @@ async function loadPrivacyMaintenance(page = 1) {
   }
 }
 
+function membershipGrantsAllowed() {
+  return state.featureFlags.loaded && state.featureFlags.membershipGrantEnabled === true;
+}
+
+function syncBatchControls(batchAllowed = false, grants = false) {
+  const checkbox = document.getElementById('flagBatchPublishEnabled');
+  if (checkbox) {
+    checkbox.disabled = !batchAllowed;
+    if (!batchAllowed) checkbox.checked = false;
+    checkbox.title = batchAllowed ? '' : '本版本暂未开放批量发布';
+  }
+  state.featureFlags.membershipGrantEnabled = grants;
+  const grant = document.getElementById('grantMembership');
+  if (grant) {
+    grant.disabled = !grants;
+    grant.hidden = !grants;
+  }
+}
+
 function paymentsAreEnabled() {
   return state.featureFlags.paymentsEnabled === true;
 }
 
 function withdrawalsAreEnabled() {
-  return state.featureFlags.withdrawalsEnabled === true || paymentsAreEnabled();
+  return state.featureFlags.withdrawalsEnabled === true;
+}
+
+function withdrawalReadOnlyMessage() {
+  const reason = state.featureFlags.loaded ? state.featureFlags.withdrawalsMessage || '钱包提现未开放。' : '未能核对提现开关，请刷新。';
+  return reason + '历史记录只读，可查看到账金额和处理记录。';
 }
 
 function renderPaymentsNoticeBanners() {
   for (const id of ['paymentsCommercializationBanner', 'paymentsWithdrawalsBanner', 'paymentsConfigBanner']) {
     const el = document.getElementById(id);
     if (!el) continue;
-    el.textContent = id === 'paymentsCommercializationBanner'
-      ? '线上支付和付费权益购买暂未开放。历史支付记录只读；下方赠送权益、取消或延长置顶属于不收款的权益调整。'
-      : paymentsUnavailableMessage;
-    const enabled = id === 'paymentsWithdrawalsBanner' ? withdrawalsAreEnabled() : paymentsAreEnabled();
+    const pins = state.featureFlags.paidPinEnabled;
+    el.textContent = id === 'paymentsWithdrawalsBanner' ? withdrawalReadOnlyMessage() :
+      (!state.featureFlags.loaded ? '正在核对支付和置顶状态，请稍后刷新。' :
+        [paymentsAreEnabled() ? '普通线上支付已开放。' : '普通线上支付暂未开放。',
+         pins ? 'Apple 付费置顶已开放。' : 'Apple 付费置顶暂未开放。',
+         '置顶开关由发布配置管理。补偿时长不更改付款记录。'].join(' '));
+    const enabled = id === 'paymentsWithdrawalsBanner' ? withdrawalsAreEnabled() : paymentsAreEnabled() && pins;
     el.className = enabled ? 'hidden' : 'rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 mb-4';
   }
   setText('withdrawalsHint', withdrawalsAreEnabled() ? '点击提现记录可展开到账金额、手续费和处理动作。' : '历史提现记录只读，当前不能打款、驳回或标记失败。');
@@ -587,6 +615,7 @@ function renderPaymentsNoticeBanners() {
 
 const adminDialogState = {
   resolve: null,
+  returnFocus: null,
   escHandler: null,
   config: null,
   fields: [],
@@ -908,6 +937,7 @@ const adminDisplayLabels = {
   "admin": "管理员",
   "PENDING": "待处理",
   "HANDLED": "已处理",
+  "REVIEWING": "审核中",
   "REJECTED": "已拒绝",
   "ITEM": "商品",
   "USER": "用户",
@@ -1283,6 +1313,15 @@ function setText(id, value) {
 function setHtml(id, html) {
   const element = document.getElementById(id);
   if (element) element.innerHTML = html;
+  if (element?.tagName === 'TBODY') {
+    const headers = element.closest('table')?.tHead?.rows[0]?.cells;
+    if (!headers) return;
+    for (const row of element.rows) {
+      for (const cell of row.cells) {
+        if (cell.colSpan === 1) cell.dataset.label = headers[cell.cellIndex]?.textContent.trim() || '选择';
+      }
+    }
+  }
 }
 
 function setInputValue(id, value) {
@@ -1310,15 +1349,36 @@ function getCardPreviewLabel(card, selectors = []) {
   return normalizePreviewText(card?.textContent || '').slice(0, 180);
 }
 
-function collectBatchPreview(checkboxSelector, labelSelectors = [], maxItems = 5) {
-  return [...document.querySelectorAll(checkboxSelector)]
-    .filter((checkbox) => checkbox.checked)
-    .map((checkbox) => {
-      const card = checkbox.closest('.card');
-      return getCardPreviewLabel(card, labelSelectors) || '未命名对象';
-    })
-    .filter(Boolean)
-    .slice(0, maxItems);
+function collectBatchPreview(checkboxSelector, labelSelectors, ids) {
+  const labels = new Map();
+  for (const checkbox of document.querySelectorAll(checkboxSelector)) {
+    if (!checkbox.checked) continue;
+    const label = getCardPreviewLabel(checkbox.closest('.card'), labelSelectors);
+    labels.set(Number(checkbox.dataset?.id), label || '未命名对象');
+  }
+  return ids.map(id => '#' + id + ' ' + (labels.get(id) || '不在当前页，请核对编号'));
+}
+
+const adminListRequests = new Map();
+function beginAdminList(resource, params, selection) {
+  const filter = new URLSearchParams(params.toString());
+  filter.delete('page');
+  const request = { filter: filter.toString(), generation: adminResponseGeneration, token: authToken };
+  const previous = adminListRequests.get(resource);
+  adminListRequests.set(resource, request);
+  if (previous && (previous.filter !== request.filter || previous.token !== authToken || previous.generation !== adminResponseGeneration)) {
+    selection?.clear();
+  }
+  setHtml(resource + 'List', '');
+  if (selection) updateSelectionCount();
+  return () => adminListRequests.get(resource) === request &&
+    request.token === authToken && request.generation === adminResponseGeneration;
+}
+
+function batchStillCurrent(resource, selection, ids) {
+  const request = adminListRequests.get(resource), token = authToken, generation = adminResponseGeneration;
+  return () => request === adminListRequests.get(resource) && token === authToken &&
+    generation === adminResponseGeneration && ids.length === selection.size && ids.every(id => selection.has(id));
 }
 
 async function confirmBatchPreview(actionLabel, selectedCount, previewItems, context = '') {
@@ -1338,7 +1398,7 @@ async function confirmBatchPreview(actionLabel, selectedCount, previewItems, con
         <p><span class="font-semibold">操作：</span>${escapeHtml(actionLabel)}</p>
         <p><span class="font-semibold">已选择：</span>${selectedCount} 条${context ? ` · ${escapeHtml(context)}` : ''}</p>
         <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-          <p class="font-semibold mb-2">将处理的对象（最多显示 5 条）</p>
+          <p class="font-semibold mb-2">将处理的全部对象，请逐项核对</p>
           <ul class="list-disc pl-5 space-y-1">${lines}</ul>
           ${moreText}
         </div>
@@ -1865,6 +1925,18 @@ function getAdminModalElements(options = {}) {
   };
 }
 
+function cycleAdminFocus(event, panel) {
+  if (event.key !== 'Tab' || !panel) return;
+  const controls = Array.from(panel.querySelectorAll('button, a[href], input, select, textarea, [tabindex]'))
+    .filter(el => !el.disabled && !el.hidden && el.tabIndex >= 0 && el.getClientRects().length);
+  if (!controls.length) return;
+  const current = controls.indexOf(document.activeElement);
+  if (current < 0 || (event.shiftKey ? current === 0 : current === controls.length - 1)) {
+    event.preventDefault();
+    controls[event.shiftKey ? controls.length - 1 : 0].focus();
+  }
+}
+
 function closeAdminDialog(result = { confirmed: false }) {
   const elements = getAdminModalElements({ ensure: false });
   if (elements?.modal) {
@@ -1881,6 +1953,8 @@ function closeAdminDialog(result = { confirmed: false }) {
     adminDialogState.resolve = null;
     adminDialogState.fields = [];
     adminDialogState.config = null;
+    adminDialogState.returnFocus?.focus?.();
+    adminDialogState.returnFocus = null;
     resolve(result);
   }
 }
@@ -1907,6 +1981,7 @@ async function openAdminDialog(config = {}) {
     closeAdminDialog({ confirmed: false });
   }
 
+  adminDialogState.returnFocus = document.activeElement;
   adminDialogState.config = {
     title: config.title || '确认操作',
     subtitle: config.subtitle || '',
@@ -1953,6 +2028,7 @@ async function openAdminDialog(config = {}) {
         event.preventDefault();
         closeAdminDialog({ confirmed: false });
       }
+      cycleAdminFocus(event, elements.panel);
     };
     document.addEventListener('keydown', adminDialogState.escHandler);
 
@@ -2000,10 +2076,8 @@ async function openAdminDialog(config = {}) {
       button.onclick = () => closeAdminDialog({ confirmed: false });
     });
 
-    const firstField = elements.form.querySelector('input, textarea, select');
-    if (firstField) {
-      setTimeout(() => firstField.focus(), 0);
-    }
+    const firstField = elements.form.querySelector('input, textarea, select') || elements.cancel;
+    setTimeout(() => { if (adminDialogState.resolve === resolve) firstField?.focus(); }, 0);
   });
 }
 
@@ -2073,20 +2147,28 @@ async function confirmCriticalAction(actionLabel, reason) {
   return Boolean(result.confirmed);
 }
 
+let detailReturnFocus = null;
 function openDetailDrawer(title, html) {
+  withdrawalDetail=null;
   clearOrderHistoryView();
   clearPrivateProofPreview();
   setText('detailDrawerTitle', title);
   setHtml('detailDrawerBody', html);
   document.getElementById('detailDrawerMask')?.classList.remove('hidden');
+  if (document.getElementById('detailDrawer')?.classList.contains('hidden')) detailReturnFocus = document.activeElement;
   document.getElementById('detailDrawer')?.classList.remove('hidden');
+  document.getElementById('detailDrawerClose')?.focus();
 }
 
 function closeDetailDrawer() {
+  if (withdrawalDetail) setHtml('detailDrawerBody','');
+  withdrawalDetail=null;
   clearOrderHistoryView();
   clearPrivateProofPreview();
   document.getElementById('detailDrawerMask')?.classList.add('hidden');
   document.getElementById('detailDrawer')?.classList.add('hidden');
+  detailReturnFocus?.focus?.();
+  detailReturnFocus = null;
 }
 
 function renderPagination(containerId, currentPage, totalPages, onPageChange) {
@@ -2138,16 +2220,34 @@ function renderPagination(containerId, currentPage, totalPages, onPageChange) {
   }
 }
 
+const selectionHeaders = [
+  ['selectAllUsers', '.user-checkbox'],
+  ['selectAllItems', '.item-checkbox'],
+  ['selectAllReports', '.report-checkbox'],
+];
+
+function togglePageSelection(selector, selection, checked) {
+  for (const checkbox of document.querySelectorAll(selector)) {
+    const id = Number(checkbox.dataset.id);
+    if (!Number.isSafeInteger(id) || id <= 0 || checkbox.disabled) continue;
+    checkbox.checked = checked;
+    if (checked) selection.add(id);
+    else selection.delete(id);
+  }
+  updateSelectionCount();
+}
+
 function updateSelectionCount() {
   setText('userSelectedCount', state.selectedUserIds.size);
   setText('reportSelectedCount', state.selectedReportIds.size);
   setText('itemSelectedCount', state.selectedItemIds.size);
   setText('movingSelectedCount', state.selectedMovingIds.size);
   setText('storageSelectedCount', state.selectedStorageIds.size);
-  for (const [id, selector] of [['selectAllItems', '.item-checkbox'], ['selectAllReports', '.report-checkbox']]) {
+  for (const [id, selector] of selectionHeaders) {
     const header = document.getElementById(id);
     if (!header) continue;
-    const rows = [...document.querySelectorAll(selector)], checked = rows.filter(row => row.checked).length;
+    const rows = [...document.querySelectorAll(selector)].filter(row => !row.disabled);
+    const checked = rows.filter(row => row.checked).length;
     header.checked = rows.length > 0 && checked === rows.length;
     header.indeterminate = checked > 0 && checked < rows.length;
   }
@@ -2176,11 +2276,15 @@ function applyAdminBatchResult(result, requestedIds, failedKey, selection) {
 function clearSelections() {
   state.selectedUserIds.clear();
   state.selectedReportIds.clear();
+  state.reportTargetTypes.clear();
   state.selectedItemIds.clear();
   state.selectedMovingIds.clear();
   state.selectedStorageIds.clear();
 
-  ['selectAllUsers', 'selectAllReports', 'selectAllItems', 'selectAllMoving', 'selectAllStorage'].forEach((id) => {
+  for (const [, selector] of selectionHeaders) {
+    document.querySelectorAll(selector).forEach(row => { row.checked = false; });
+  }
+  ['selectAllMoving', 'selectAllStorage'].forEach((id) => {
     const element = document.getElementById(id);
     if (element) element.checked = false;
   });
@@ -2276,6 +2380,7 @@ function getAdminRootUrl() {
 }
 
 function clearAdminSession() {
+  toggleAdminNavigation(false);
   window.SupportChatAdmin?.stopUnread();
   window.SupportChatAdmin?.clear(true);
   clearSupplementReminderRefresh();
@@ -2288,7 +2393,36 @@ function clearAdminSession() {
   clearOrderHistoryView();
   clearOrderListRefresh();
   adminResponseGeneration++;
+  adminListRequests.clear();
+  handoverRequests.clear();
+  deliverySession=null;
+  clearDailyRoute();
+  movingQueryVersion++;
+  state.movingServicesById.clear();
+  state.selectedMovingServiceId=null;
+  setHtml('movingServicesList','');
+  pinOrderView=null;
+  pinOrderActions.clear();
+  balanceRewardBusy=null;
+  withdrawalWrites.clear();
+  state.withdrawalsById.clear();
+  withdrawalDetail=null;
+  closeAdminDialog({confirmed:false});
+  for (const resource of ['withdrawals','transactions','pinOrders','memberships','rewardRecords']) {
+    setHtml(resource+'List','');
+    setHtml(resource+'Pagination','');
+    setText(resource+'TotalCount','—');
+  }
+  for (const id of ['detailDrawerBody','adminModalBody','adminModalForm']) setHtml(id,'');
+  for (const id of ['detailDrawerTitle','adminModalTitle','adminModalSubtitle','adminModalError','withdrawalsTotalCountFooter',
+    'withdrawalsRequestCount','withdrawalsTotalAmount','withdrawalsSummaryLabel','bizPinRevenue','bizMembershipRevenue',
+    'bizPinnedItems','bizActiveMembers','bizPendingOrders','bizRewardsCount','bizSandboxPinRevenue',
+    'bizSandboxMembershipRevenue','bizUnverifiedEnvironmentAmount']) setText(id,'');
+  state.featureFlags.paymentsEnabled = false;
+  state.featureFlags.paidPinEnabled = false;
   state.featureFlags.loaded = false;
+  state.featureFlags.withdrawalsEnabled = false;
+  state.featureFlags.withdrawalsMessage = '';
   clearPrivateProofPreview();
   clearDeletionReview();
   clearListingReview();
@@ -2352,6 +2486,38 @@ async function logout() {
   renderLoggedOutState({ replaceUrl: true, clearEmail: true });
 }
 
+function toggleAdminNavigation(open) {
+  const menu = document.getElementById('adminNavigation'), button = document.getElementById('adminNavToggle');
+  if (!menu || !button) return;
+  if (open === undefined) open = button.getAttribute('aria-expanded') !== 'true';
+  button.setAttribute('aria-expanded', String(open));
+  if (open) {
+    menu.classList.add('is-open');
+    const target=menu.querySelector('.menu-item.active') || menu.querySelector('.menu-item');
+    const group=target?.closest('.nav-group');
+    if(group)group.open=true;
+    target?.focus();
+  } else menu.classList.remove('is-open');
+}
+
+function adminPanelKeydown(event) {
+  if (adminDialogState.resolve || document.querySelector?.('dialog[open]')) return;
+  const detail = document.getElementById('detailDrawer');
+  if (detail && !detail.classList.contains('hidden')) {
+    if (event.key === 'Escape') { event.preventDefault(); closeDetailDrawer(); }
+    else cycleAdminFocus(event, detail);
+    return;
+  }
+  const button = document.getElementById('adminNavToggle');
+  if (event.key === 'Escape' && button?.getAttribute('aria-expanded') === 'true') {
+    event.preventDefault();
+    toggleAdminNavigation(false);
+    button.focus();
+  }
+}
+document.addEventListener('keydown', adminPanelKeydown);
+window.matchMedia?.('(max-width: 1023px)').addEventListener?.('change', () => toggleAdminNavigation(false));
+
 async function showSection(sectionName) {
   if (window.ServiceOperationsAdmin?.hasPending()) { alert('配送整屋模块还有待确认操作，请先核对原结果。'); return; }
   if (sectionName !== 'supportChat') window.SupportChatAdmin?.clear();
@@ -2387,6 +2553,13 @@ async function showSection(sectionName) {
   if (activeMenu) {
     activeMenu.classList.add('active');
     const group = activeMenu.closest('.nav-group'); if (group) group.open = true;
+    const label = Array.from(activeMenu.childNodes || []).find(node => node.nodeType === 3 && node.textContent.trim());
+    setText('adminNavCurrent', label?.textContent.trim() || activeMenu.textContent.trim());
+  }
+  if (document.getElementById('adminNavToggle')?.getAttribute('aria-expanded') === 'true') {
+    toggleAdminNavigation(false);
+    target?.setAttribute('tabindex', '-1');
+    target?.focus();
   }
 
   clearSelections();
@@ -2848,6 +3021,7 @@ async function loadDashboard() {
     setText('pendingReviewItems', reviewSummaryLabel(review));
     setText('pinnedItems', stats.pinnedItems || 0);
     setText('pinRevenue', formatMoney(stats.pinRevenue || 0));
+    renderNonProductionIncome(stats);
     setText('membershipRevenue', formatMoney(stats.membershipRevenue || 0));
     const pendingDate=document.getElementById('undatedIncome');
     if(pendingDate)pendingDate.hidden=!stats.undatedIncome?.count;
@@ -2906,8 +3080,10 @@ async function loadUsers(page = 1) {
   if (sortBy) params.set('sortBy', sortBy);
   if (sortOrder) params.set('sortOrder', sortOrder);
 
+  const isCurrent = beginAdminList('users', params, state.selectedUserIds);
   try {
     const data = await apiRequest(`/admin/users?${params.toString()}`);
+    if (!isCurrent()) return;
     setText('usersTotalCount', data.total || 0);
 
     if (!data.users?.length) {
@@ -2945,6 +3121,7 @@ async function loadUsers(page = 1) {
                   aria-label="选择用户 ${user.id}"
                   type="checkbox"
                   class="user-checkbox"
+                  data-id="${user.id}"
                   ${checked ? 'checked' : ''}
                   onchange="toggleUserSelection(${user.id}, this.checked)"
                 />
@@ -3011,7 +3188,9 @@ async function loadUsers(page = 1) {
     );
 
     renderPagination('usersPagination', page, data.totalPages || 1, loadUsers);
+    updateSelectionCount();
   } catch (error) {
+    if (!isCurrent()) return;
     const message = recoverableLoadMessage('用户列表', error);
     showError(message);
     renderRecoverableLoadError('usersList', message, () => loadUsers(page), { tableColumnCount: 13 });
@@ -3048,16 +3227,7 @@ function toggleUserSelection(userId, checked) {
 }
 
 function toggleSelectAllUsers(checked) {
-  document.querySelectorAll('.user-checkbox').forEach((checkbox) => {
-    checkbox.checked = checked;
-    const row = checkbox.closest('tr');
-    const idText = row?.querySelector('td:nth-child(2)')?.textContent || '';
-    const userId = Number(String(idText).trim());
-    if (!Number.isInteger(userId) || userId <= 0) return;
-    if (checked) state.selectedUserIds.add(userId);
-    else state.selectedUserIds.delete(userId);
-  });
-  updateSelectionCount();
+  togglePageSelection('.user-checkbox', state.selectedUserIds, checked);
 }
 
 async function changeUserRole(userId, currentRole) {
@@ -3336,8 +3506,14 @@ async function loadReports(page = 1) {
   if (sortBy) params.set('sortBy', sortBy);
   if (sortOrder) params.set('sortOrder', sortOrder);
 
+  const isCurrent = beginAdminList('reports', params, state.selectedReportIds);
+  // Retain the target type for selected rows on other pages only.
+  for (const id of state.reportTargetTypes.keys()) {
+    if (!state.selectedReportIds.has(id)) state.reportTargetTypes.delete(id);
+  }
   try {
     const data = await apiRequest(`/admin/reports?${params.toString()}`);
+    if (!isCurrent()) return;
     setText('reportsTotalCount', data.total || 0);
 
     if (!data.reports?.length) {
@@ -3349,6 +3525,12 @@ async function loadReports(page = 1) {
 
     const reportHtml = data.reports
       .map((report) => {
+        const pending = report.status === 'PENDING';
+        if (pending) state.reportTargetTypes.set(report.id, report.targetType);
+        else {
+          state.selectedReportIds.delete(report.id);
+          state.reportTargetTypes.delete(report.id);
+        }
         const isChecked = state.selectedReportIds.has(report.id);
         const assignment = report.assignment
           ? `<div class="text-xs text-gray-700">负责人：${escapeHtml(report.assignment.assigneeName)} · 优先级：${escapeHtml(adminLabel(report.assignment.priority))} · 截止：${
@@ -3360,7 +3542,7 @@ async function loadReports(page = 1) {
           <div class="card">
             <div class="flex justify-between items-start gap-3 mb-2">
               <div class="flex items-start gap-2">
-                <input type="checkbox" class="report-checkbox mt-1" ${isChecked ? 'checked' : ''} onchange="toggleReportSelection(${report.id}, this.checked)" />
+                <input type="checkbox" class="report-checkbox mt-1" aria-label="选择举报 ${report.id}" data-id="${report.id}" ${pending ? '' : 'disabled'} ${isChecked ? 'checked' : ''} onchange="toggleReportSelection(${report.id}, this.checked)" />
                 <div>
                   <p class="font-semibold">举报 #${report.id} · ${escapeHtml(adminLabel(report.targetType))}#${report.targetId}</p>
                   <p class="text-sm text-gray-700">举报理由：${escapeHtml(report.reason || '-')}</p>
@@ -3386,10 +3568,10 @@ async function loadReports(page = 1) {
             ${renderReportEvidenceImages(report)}
             <div class="flex flex-wrap gap-2 mt-3">
               <button onclick="openReportDetail(${report.id})" class="btn-gray">详情</button>
-              <button onclick="assignReport(${report.id})" class="btn-gray">指派</button>
-              <button onclick="resolveReport(${report.id}, 'DELETE_CONTENT')" class="btn-red">删除内容</button>
-              <button onclick="resolveReport(${report.id}, 'BAN_USER')" class="btn-red">封禁用户</button>
-              <button onclick="resolveReport(${report.id}, 'REJECT')" class="btn-gray">驳回</button>
+              ${pending || report.status === 'REVIEWING' ? `<button onclick="assignReport(${report.id})" class="btn-gray">指派</button>` : ''}
+              ${pending && report.targetType === 'ITEM' ? `<button onclick="resolveReport(${report.id}, 'DELETE_CONTENT')" class="btn-red">下架商品</button>` : ''}
+              ${pending && ['ITEM', 'USER'].includes(report.targetType) ? `<button onclick="resolveReport(${report.id}, 'BAN_USER')" class="btn-red">${report.targetType === 'ITEM' ? '封禁卖家' : '封禁用户'}</button>` : ''}
+              ${pending ? `<button onclick="resolveReport(${report.id}, 'REJECT')" class="btn-gray">驳回</button>` : ''}
             </div>
           </div>
         `;
@@ -3400,6 +3582,7 @@ async function loadReports(page = 1) {
     renderPagination('reportsPagination', page, data.totalPages || 1, loadReports);
     updateSelectionCount();
   } catch (error) {
+    if (!isCurrent()) return;
     const message = recoverableLoadMessage('举报列表', error);
     showError(message);
     renderRecoverableLoadError('reportsList', message, () => loadReports(page));
@@ -3413,18 +3596,7 @@ function toggleReportSelection(reportId, checked) {
 }
 
 function toggleSelectAllReports(checked) {
-  document.querySelectorAll('.report-checkbox').forEach((checkbox) => {
-    checkbox.checked = checked;
-    const card = checkbox.closest('.card');
-    if (!card) return;
-    const match = card.querySelector('p.font-semibold')?.textContent || '';
-    const idMatch = match.match(/举报 #(\d+)/);
-    if (!idMatch) return;
-    const reportId = Number(idMatch[1]);
-    if (checked) state.selectedReportIds.add(reportId);
-    else state.selectedReportIds.delete(reportId);
-  });
-  updateSelectionCount();
+  togglePageSelection('.report-checkbox', state.selectedReportIds, checked);
 }
 
 async function requestAssignment(title) {
@@ -3466,8 +3638,9 @@ async function assignReport(reportId) {
 }
 
 async function resolveReport(reportId, action) {
-  const actionLabel =
-    action === 'DELETE_CONTENT' ? '删除举报内容' : action === 'BAN_USER' ? '封禁被举报用户' : '驳回举报';
+  const type = state.reportTargetTypes.get(reportId);
+  const label = action === 'DELETE_CONTENT' ? '下架商品' : action === 'BAN_USER' ? (type === 'ITEM' ? '封禁卖家' : '封禁被举报用户') : '驳回举报';
+  const actionLabel = `${label}（举报 #${reportId}）`;
   const reason = await promptReason(actionLabel, true);
   if (reason === null) return;
   if (!(await confirmCriticalAction(actionLabel, reason))) return;
@@ -3508,9 +3681,9 @@ async function openReportDetail(reportId) {
       `举报详情 #${report.id}`,
       `
       <div class="space-y-3">
-        <div><span class="font-semibold">状态：</span>${escapeHtml(report.status)}</div>
+        <div><span class="font-semibold">状态：</span>${escapeHtml(adminLabel(report.status))}</div>
         <div><span class="font-semibold">举报类型：</span>${escapeHtml(report.reason || '-')}</div>
-        <div><span class="font-semibold">对象：</span>${escapeHtml(report.targetType)}#${report.targetId}</div>
+        <div><span class="font-semibold">对象：</span>${escapeHtml(adminLabel(report.targetType))}#${report.targetId}</div>
         <div><span class="font-semibold">描述：</span>${escapeHtml(report.description || '-')}</div>
         <div><span class="font-semibold">举报人：</span>${escapeHtml(data.reporter?.nickname || maskEmail(data.reporter?.email) || '-')}</div>
         <div><span class="font-semibold">被举报对象：</span>${escapeHtml(target?.title || target?.nickname || maskEmail(target?.email) || '-')}</div>
@@ -3564,21 +3737,30 @@ async function batchResolveReports(action) {
     return;
   }
 
+  if (action === 'DELETE_CONTENT' && ids.some(id => state.reportTargetTypes.get(id) !== 'ITEM')) {
+    return showError('批量下架仅适用于待处理的商品举报，请重新勾选。');
+  }
+  if (action === 'BAN_USER' && ids.some(id => !['USER', 'ITEM'].includes(state.reportTargetTypes.get(id)))) {
+    return showError('批量封禁仅适用于待处理的用户或商品举报，请重新勾选。');
+  }
   const actionLabel =
-    action === 'DELETE_CONTENT' ? '批量删除内容' : action === 'BAN_USER' ? '批量封禁用户' : '批量驳回举报';
-  const previewItems = collectBatchPreview('.report-checkbox', ['p.font-semibold'], 5);
+    action === 'DELETE_CONTENT' ? '批量下架商品' : action === 'BAN_USER' ? '批量封禁被举报用户或商品卖家' : '批量驳回举报';
+  const stillCurrent = batchStillCurrent('reports', state.selectedReportIds, ids);
+  const previewItems = collectBatchPreview('.report-checkbox', ['p.font-semibold'], ids);
   if (!(await confirmBatchPreview(actionLabel, ids.length, previewItems, '举报处理'))) return;
 
   const reason = await promptReason(actionLabel, true);
   if (reason === null) return;
   if (!(await confirmCriticalAction(`${actionLabel}（${ids.length}条）`, reason))) return;
 
+  if (!stillCurrent()) return showError('列表或选择已改变，请重新核对后再操作。');
   try {
     const result = await apiRequest('/admin/reports/batch-resolve', {
       method: 'PATCH',
       body: JSON.stringify({ reportIds: ids, action, reason }),
     });
 
+    if (!stillCurrent()) return;
     applyAdminBatchResult(result, ids, 'reportId', state.selectedReportIds);
     await loadReports(state.currentPage.reports);
   } catch (error) {
@@ -3658,7 +3840,9 @@ async function loadFeedbacks(page = 1) {
           feedback.priority
         )}')" class="btn-gray">改状态/优先级</button>
               <button type="button" aria-label="管理员回复反馈 ${feedback.id}" onclick="replyFeedback(${feedback.id})" class="btn-gray">管理员回复</button>
-              <button type="button" aria-label="发放反馈 ${feedback.id} 奖励" onclick="rewardFeedback(${feedback.id})" class="btn-red">发放奖励</button>
+              ${feedback.rewardStatus === 'granted' || feedback.latestReward
+                ? '<span class="text-xs text-gray-600">已发放，请核对原记录</span>'
+                : `<button type="button" aria-label="发放反馈 ${feedback.id} 奖励" onclick="rewardFeedback(${feedback.id})" class="btn-red">发放奖励</button>`}
             </div>
           </div>
         `;
@@ -3836,7 +4020,8 @@ async function replyFeedback(feedbackId) {
 }
 
 async function rewardFeedback(feedbackId) {
-  const rewardInput = await promptText(paymentsAreEnabled() ? '奖励类型（不发放 / 置顶 / 代金券 / 会员天数 / 积分 / 余额）' : '奖励类型（不发放 / 置顶 / 代金券 / 会员天数 / 积分；余额暂未开放）', '不发放', {
+  const options = ['不发放 / 置顶 / 代金券', ...(membershipGrantsAllowed() ? ['会员天数'] : []), '积分'];
+  const rewardInput = await promptText('奖励类型（' + options.join(' / ') + (paymentsAreEnabled() ? ' / 余额）' : '，余额暂未开放）'), '不发放', {
     title: '发放反馈奖励',
     label: '奖励类型',
     confirmText: '继续',
@@ -3844,20 +4029,36 @@ async function rewardFeedback(feedbackId) {
   });
   if (rewardInput === null) return;
   const rewardType = normalizeFeedbackRewardType(rewardInput);
+  if (rewardType === 'MEMBERSHIP_DAYS' && !membershipGrantsAllowed()) return showError('本版本暂未开放月卡。');
   if (!rewardType) return;
   if (rewardType === 'BALANCE' && !paymentsAreEnabled()) {
     showError(paymentsUnavailableMessage);
     return;
   }
 
-  const rewardValue = await promptText('奖励值（例如 24h / 7 / 100 / 10.00，可选）', '', {
+  const fields = {
+    PIN_CREDIT: ['可用于本人在售商品的置顶小时数（24 或 72）', '24'],
+    COUPON: ['商品代金券面额（澳元，发放起三个月内有效，每单一张）', ''],
+    MEMBERSHIP_DAYS: ['批量发布会员天数（1 至 365）', '7'],
+    POINTS: ['积分数量（1 至 100000，仅计入积分记录）', '100'],
+    BALANCE: ['商品抵扣余额（澳元，不可提现）', ''],
+  };
+  if (rewardType !== 'NONE' && !Object.hasOwn(fields, rewardType)) {
+    showError('暂不支持该奖励类型，请从提示中的选项选择。');
+    return;
+  }
+  const rewardValue = rewardType === 'NONE' ? '' : await promptText(...fields[rewardType], {
     title: '发放反馈奖励',
     label: '奖励值',
-    required: false,
+    required: true,
     confirmText: '继续',
     confirmVariant: 'dark',
   });
   if (rewardValue === null) return;
+  if (rewardType === 'PIN_CREDIT' && !/^(24|72)h?$/i.test(rewardValue.trim())) {
+    showError('置顶时长仅支持 24 或 72 小时。');
+    return;
+  }
   const note = await promptText('奖励备注（可选）', '', {
     title: '发放反馈奖励',
     label: '奖励备注',
@@ -3869,7 +4070,7 @@ async function rewardFeedback(feedbackId) {
   if (note === null) return;
   const reason = await promptReason('发放反馈奖励原因', true);
   if (reason === null) return;
-  if (!(await confirmCriticalAction(`发放反馈奖励：${rewardType}`, reason))) return;
+  if (!(await confirmCriticalAction(`反馈 #${feedbackId} · ${rewardInput} ${rewardValue}`, reason))) return;
 
   try {
     await apiRequest(`/admin/feedbacks/${feedbackId}/rewards`, {
@@ -3928,8 +4129,10 @@ async function loadItems(page = 1) {
   if (dateFrom) params.set('dateFrom', dateFrom);
   if (dateTo) params.set('dateTo', dateTo);
 
+  const isCurrent = beginAdminList('items', params, state.selectedItemIds);
   try {
     const data = await apiRequest(`/admin/items?${params.toString()}`);
+    if (!isCurrent()) return;
     setText('itemsTotalCount', data.total || 0);
 
     if (!data.items?.length) {
@@ -3951,7 +4154,7 @@ async function loadItems(page = 1) {
             <div class="card">
               <div class="flex justify-between items-start mb-2">
                 <div class="flex items-start gap-2">
-                  <input type="checkbox" class="item-checkbox mt-1" ${checked ? 'checked' : ''} onchange="toggleItemSelection(${item.id}, this.checked)" />
+                  <input type="checkbox" class="item-checkbox mt-1" data-id="${item.id}" ${checked ? 'checked' : ''} onchange="toggleItemSelection(${item.id}, this.checked)" />
                   <div>
                     <h4 class="font-semibold">#${item.id} · ${escapeHtml(item.title)}</h4>
                     <p class="text-sm text-gray-600">${escapeHtml(item.category || '-')} · ${escapeHtml(item.pickupCity || '-')}</p>
@@ -3987,6 +4190,7 @@ async function loadItems(page = 1) {
     renderPagination('itemsPagination', page, data.totalPages || 1, loadItems);
     updateSelectionCount();
   } catch (error) {
+    if (!isCurrent()) return;
     const message = recoverableLoadMessage('商品列表', error);
     showError(message);
     renderRecoverableLoadError('itemsList', message, () => loadItems(page));
@@ -4000,17 +4204,7 @@ function toggleItemSelection(itemId, checked) {
 }
 
 function toggleSelectAllItems(checked) {
-  document.querySelectorAll('.item-checkbox').forEach((checkbox) => {
-    checkbox.checked = checked;
-    const card = checkbox.closest('.card');
-    const title = card?.querySelector('h4')?.textContent || '';
-    const idMatch = title.match(/#(\d+)/);
-    if (!idMatch) return;
-    const id = Number(idMatch[1]);
-    if (checked) state.selectedItemIds.add(id);
-    else state.selectedItemIds.delete(id);
-  });
-  updateSelectionCount();
+  togglePageSelection('.item-checkbox', state.selectedItemIds, checked);
 }
 
 async function batchUpdateItemsStatus(status) {
@@ -4020,7 +4214,8 @@ async function batchUpdateItemsStatus(status) {
     return;
   }
 
-  const previewItems = collectBatchPreview('.item-checkbox', ['h4.font-semibold'], 5);
+  const stillCurrent = batchStillCurrent('items', state.selectedItemIds, itemIds);
+  const previewItems = collectBatchPreview('.item-checkbox', ['h4.font-semibold'], itemIds);
   if (!(await confirmBatchPreview(`批量更新商品状态为 ${status}`, itemIds.length, previewItems, '商品管理'))) return;
 
   let reason = '';
@@ -4034,12 +4229,14 @@ async function batchUpdateItemsStatus(status) {
 
   if (!(await confirmCriticalAction(`批量更新商品状态为 ${status}（${itemIds.length}条）`, reason))) return;
 
+  if (!stillCurrent()) return showError('列表或选择已改变，请重新核对后再操作。');
   try {
     const result = await apiRequest('/admin/items/batch-status', {
       method: 'PATCH',
       body: JSON.stringify({ itemIds, status, reason }),
     });
 
+    if (!stillCurrent()) return;
     applyAdminBatchResult(result, itemIds, 'itemId', state.selectedItemIds);
     await loadItems(state.currentPage.items);
   } catch (error) {
@@ -4084,9 +4281,10 @@ async function setItemStatus(itemId, status) {
 }
 
 async function adjustItemPin(itemId, action) {
-  const reason = await promptReason(`执行 ${action}`, true);
+  const label = action === 'EXTEND_24H' ? '在最新有效期上增加 24 小时，未置顶则从现在开始' : pinOrderActionLabel(action);
+  const reason = await promptReason(`商品 #${itemId} · ${label}`, true);
   if (reason === null) return;
-  if (!(await confirmCriticalAction(`调整商品置顶：${action}`, reason))) return;
+  if (!(await confirmCriticalAction(`商品 #${itemId} · ${label}。不修改付款记录。`, reason))) return;
 
   try {
     await apiRequest(`/admin/items/${itemId}/pin-adjust`, {
@@ -4206,6 +4404,7 @@ async function loadOrders(page = 1, background = false) {
     setText('ordersTotalCount', data.total || 0);
 
     if (!data.orders?.length) {
+      if (data.totalPages > 0 && page > data.totalPages) return loadOrders(data.totalPages, background);
       setHtml('ordersList', '<div class="card text-center text-gray-500">暂无订单</div>');
       renderPagination('ordersPagination', 1, 1, () => {});
       return;
@@ -4558,8 +4757,10 @@ async function loadTransactions(page = 1) {
   if (minAmount) params.set('minAmount', minAmount);
   if (maxAmount) params.set('maxAmount', maxAmount);
 
+  const current = beginAdminList('transactions',params);
   try {
     const data = await apiRequest(`/admin/transactions?${params.toString()}`);
+    if (!current()) return;
     setText('transactionsTotalCount', data.total || 0);
 
     if (!data.transactions?.length) {
@@ -4592,14 +4793,18 @@ async function loadTransactions(page = 1) {
 
     renderPagination('transactionsPagination', page, data.totalPages || 1, loadTransactions);
   } catch (error) {
-    showError(`加载交易流水失败: ${error.message}`);
+    if (current()) showError(`加载交易流水失败: ${error.message}`);
   }
 }
 
-async function loadDisputes(page = 1) {
-  state.currentPage.disputes = page;
-
-  const params = new URLSearchParams({ page: String(page), limit: '10' });
+let disputeRefresh = 0;
+async function loadDisputes(page = 1, list = '') {
+  const generation = ++disputeRefresh;
+  const pages = typeof page === 'object' ? page : list
+    ? { ...state.currentPage.disputes, [list]:page }
+    : { reportPage:page, orderPage:page, refundPage:page };
+  state.currentPage.disputes = pages;
+  const params = new URLSearchParams({ ...pages, limit: '10' });
   const status = getInputValue('disputeReportStatus');
   const dateFrom = getInputValue('disputeDateFrom');
   const dateTo = getInputValue('disputeDateTo');
@@ -4610,8 +4815,15 @@ async function loadDisputes(page = 1) {
 
   try {
     const data = await apiRequest(`/admin/disputes?${params.toString()}`);
-
-    setText('disputesTotalCount', data.total || 0);
+    if (generation !== disputeRefresh) return;
+    const corrected = {...pages};
+    for (const key of ['reportPage','orderPage','refundPage']) {
+      if (data[key+'s'] > 0 && pages[key] > data[key+'s']) corrected[key] = data[key+'s'];
+    }
+    if (Object.keys(corrected).some(key => corrected[key] !== pages[key])) return loadDisputes(corrected);
+    setText('disputesTotalCount', data.totalReports ?? data.reports?.length ?? 0);
+    setText('disputesOrderCount', data.totalOrders ?? data.canceledOrders?.length ?? 0);
+    setText('disputesRefundCount', data.totalRefunds ?? data.refunds?.length ?? 0);
 
     const reportsHtml = (data.reports || [])
       .map(
@@ -4700,13 +4912,16 @@ async function loadDisputes(page = 1) {
 
     setHtml('disputesRefundsList', refundsHtml || '<div class="card text-gray-500 text-center">暂无退款流水</div>');
 
-    renderPagination('disputesPagination', page, data.totalPages || 1, loadDisputes);
+    renderPagination('disputesPagination', pages.reportPage, data.reportPages || 1, n => loadDisputes(n, 'reportPage'));
+    renderPagination('disputesOrderPagination', pages.orderPage, data.orderPages || 1, n => loadDisputes(n, 'orderPage'));
+    renderPagination('disputesRefundPagination', pages.refundPage, data.refundPages || 1, n => loadDisputes(n, 'refundPage'));
   } catch (error) {
+    if (generation !== disputeRefresh) return;
     const message = recoverableLoadMessage('订单纠纷', error);
     showError(message);
-    renderRecoverableLoadError('disputesReportsList', message, () => loadDisputes(page));
-    renderRecoverableLoadError('disputesOrdersList', message, () => loadDisputes(page));
-    renderRecoverableLoadError('disputesRefundsList', message, () => loadDisputes(page));
+    renderRecoverableLoadError('disputesReportsList', message, () => loadDisputes(pages));
+    renderRecoverableLoadError('disputesOrdersList', message, () => loadDisputes(pages));
+    renderRecoverableLoadError('disputesRefundsList', message, () => loadDisputes(pages));
   }
 }
 
@@ -5135,6 +5350,55 @@ function openMovingWorkflow(serviceId, preferredStatus = '', defaultQuote = 0) {
 }
 
 let dailyRoutePreview=null,routeQueryId=0,dispatchSubscription;
+let deliverySession=null;
+function deliveryOperationId(){
+  if(globalThis.crypto?.randomUUID)return crypto.randomUUID();
+  if(!globalThis.crypto?.getRandomValues)throw Error('浏览器无法生成安全操作编号，请用新版浏览器重新打开后台。');
+  const bytes=crypto.getRandomValues(new Uint8Array(16));
+  bytes[6]=(bytes[6]&15)|64;
+  bytes[8]=(bytes[8]&63)|128;
+  return Array.from(bytes,(n,i)=>([4,6,8,10].includes(i)?'-':'')+n.toString(16).padStart(2,'0')).join('');
+}
+function currentDeliverySession(){
+  if(!deliverySession?.current()){
+    const token=authToken,generation=adminResponseGeneration,adminId=adminUser?.id;
+    const retries=new Map();
+    const session={
+      current:()=>deliverySession===session && generation===adminResponseGeneration && token===authToken && adminId===adminUser?.id,
+      pending:new Set(), refundViews:new WeakMap(),
+      operationId(key){
+        if(!retries.has(key))retries.set(key,deliveryOperationId());
+        return retries.get(key);
+      },
+      acknowledge(key){retries.delete(key);}
+    };
+    deliverySession=session;
+  }
+  return deliverySession;
+}
+
+// Never put notes or references in storage, logs or element attributes.
+// Without SubtleCrypto compare the exact payload in this session's private map.
+async function sendDeliveryOperation(session,scope,url,body,confirmed){
+  if(!session.current() || session.pending.has(scope))return;
+  session.pending.add(scope);
+  try{
+    let key=JSON.stringify([url,body]);
+    if(globalThis.crypto?.subtle && typeof TextEncoder!=='undefined'){
+      const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key));
+      key=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+    }
+    if(!session.current())return;
+    const operationId=session.operationId(key);
+    const result=await apiRequest(url,{method:'POST',body:JSON.stringify({...body,operationId})});
+    if(!session.current())return;
+    if(!confirmed(result))throw Error('暂未确认保存结果，请核对原记录或重试原内容。');
+    session.acknowledge(key);
+    return result;
+  }finally{
+    session.pending.delete(scope);
+  }
+}
 function watchDispatchChanges(section){
   dispatchSubscription?.abort();dispatchSubscription=null;
   const routeSection=document.getElementById('dailyRoutePanel')?.closest('.section')?.id;
@@ -5219,11 +5483,11 @@ function drawAssignedRoute(container,stops){
 async function previewDailyRoute(replan=false) {
   clearDailyRoute();
   const queryId=++routeQueryId;
-  const selection=dailyRouteSelection(), target=document.getElementById('deliveryRouteResult'), token=authToken;
+  const selection=dailyRouteSelection(), target=document.getElementById('deliveryRouteResult'), token=authToken, session=currentDeliverySession();
   if(!selection.day){target.textContent='请先选择日期。';return;}
   try {
     const plan=await apiRequest('/delivery/platform/admin/day-route?'+new URLSearchParams({...selection,...(replan?{mode:'preview'}:{})}));
-    if(queryId!==routeQueryId || authToken!==token || JSON.stringify(selection)!==JSON.stringify(dailyRouteSelection()))return;
+    if(queryId!==routeQueryId || !session.current() || JSON.stringify(selection)!==JSON.stringify(dailyRouteSelection()))return;
     dailyRoutePreview={...selection,revision:plan.previewKey,version:plan.savedVersion};
     const originNote=plan.awaitingDispatch?'司机已提交新的出发位置，请重新规划并保存。':plan.origin?'司机实际出发 · '+escapeHtml(formatDateTime(plan.origin.departedAt,'Australia/Adelaide'))+'（阿德莱德时间）':plan.warehouseOrigin?'计划从仓库出发 · '+escapeHtml(plan.warehouseOrigin.address)+'，里程包含仓库到第一站。':'尚未设置仓库起点，里程仅含站点之间。';
     target.innerHTML='<p>'+originNote+'</p><p>'+plan.stops.length+' 个站点，计划 '+Number(plan.km)+' km · '+
@@ -5328,33 +5592,51 @@ async function previewDailyRoute(replan=false) {
     saveButton.textContent=selection.driverId===0?'保存待派车计划':plan.announced?'确认并发送更新路线':'保存司机次日路线';
     if(tooEarly){const notice=document.createElement('p');notice.textContent='首次派发须在配送前一天由管理员确认。';target.append(notice);}
     saveButton.disabled=!!tooEarly||!!plan.committedMissing?.length||!!plan.saved||!plan.stops.length||((plan.origin||plan.warehouseOrigin||plan.stops.length>1) && plan.provider!=='OSRM');
-  }catch(e){if(authToken===token && queryId===routeQueryId)target.textContent=e.message;}
+  }catch(e){if(session.current() && queryId===routeQueryId)target.textContent=e.message;}
 }
 async function commitDailyRoute() {
-  if(!dailyRoutePreview)return;
-  const replacing=Number(dailyRoutePreview.driverId)>0 && dailyRoutePreview.version;
+  const preview=dailyRoutePreview,button=document.getElementById('saveDeliveryDayRoute');
+  if(!authToken || !preview || !button || button.disabled)return;
+  const session=currentDeliverySession(),scope='route/'+preview.day+'/'+preview.driverId;
+  const current=()=>session.current() && dailyRoutePreview===preview &&
+    Object.entries(dailyRouteSelection()).every(([field,value])=>preview[field]===value);
+  if(!current() || session.pending.has(scope))return;
+  const replacing=Number(preview.driverId)>0 && preview.version;
   const reason=replacing ? window.prompt('请填写本次改线的原因，例如道路封闭')?.trim() : undefined;
-  if(replacing&&!reason)return;
-  try{await apiRequest('/delivery/platform/admin/day-route',{method:'POST',body:JSON.stringify({...dailyRoutePreview,reason})});await previewDailyRoute();}
-  catch(e){clearDailyRoute();document.getElementById('deliveryRouteResult').textContent=e.message;}
+  if((replacing&&!reason) || !current())return;
+  session.pending.add(scope);
+  button.disabled=true;
+  try{
+    await apiRequest('/delivery/platform/admin/day-route',{method:'POST',body:JSON.stringify({...preview,reason})});
+    if(current())await previewDailyRoute();
+  }catch(e){
+    if(current()){clearDailyRoute();document.getElementById('deliveryRouteResult').textContent=e.message;}
+  }finally{
+    session.pending.delete(scope);
+  }
 }
 function submitMovingWorkflow() {
   setMovingWorkflowMessage('info', '当前 V1 中搬运/配送记录为只读，不能提交状态修改。');
 }
 
+// Retain only unacknowledged requests in this admin session, including across list refreshes.
+const handoverRequests = new Map();
 async function submitCanonicalDelivery(id, action, button) {
+  if (!authToken || button.disabled || button.isConnected===false) return;
   const service = state.movingServicesById.get(id);
   if (!service || service.recordState !== 'CANONICAL' || (!state.featureFlags.platformDeliveryEnabled && action!=='close-failed-dropoff')) return;
   const input = document.getElementById('delivery-value-' + id);
   const value = input?.value.trim() || '';
-  let body;
+  const session=currentDeliverySession(),key=id+'/'+action;
+  let body, handoverFields,postponeFields;
   if (action === 'confirm-quote') {
     if (!/^\d+(\.\d{1,2})?$/.test(value)) { input?.reportValidity(); return; }
     body = { deliveryFeeCents: Math.round(Number(value) * 100) };
   } else if (action === 'assign-driver') {
     if (!/^\d+$/.test(value) || Number(value) < 1) { input?.reportValidity(); return; }
-    body = { driverId: Number(value) };
+    body = { driverId: Number(value), assignmentVersion: button.dataset?.assignmentVersion || '' };
   } else if (action === 'postpone') {
+    if(session.pending.has(key))return;
     const field=key=>document.getElementById('postpone-'+key+'-'+id);
     const fields=['day','start','end','note'].map(field);
     if(fields.some(el=>!el.reportValidity())) return;
@@ -5362,25 +5644,78 @@ async function submitCanonicalDelivery(id, action, button) {
     if(Boolean(start)!==Boolean(end)){
       document.getElementById('delivery-result-'+id).textContent='要指定时段，请同时填写开始和结束时间。';return;
     }
-    body={operationId:crypto.randomUUID(),...(start?{windows:[{day,start,end}]}:{day}),note};
+    postponeFields=fields;
+    body={...(start?{windows:[{day,start,end}]}:{day}),note};
+  } else if (action === 'check-handover-funds') {
+    const form=button.closest('details');
+    const fields=[...form.querySelectorAll('textarea')];
+    if(fields.some(el=>!el.reportValidity()||el.value.trim().length<2))return;
+    const [goods,freight]=fields.map(el=>el.value.trim());
+    handoverFields=fields;
+    body={goods,freight,photoId:form.dataset.photo,previous:form.dataset.previous||null};
   } else if (action === 'review-handover') {
+    const reviewVersion=button.dataset?.reviewVersion;
+    if(!reviewVersion?.trim() || reviewVersion!==service.handoverReviewVersion){
+      const target=document.getElementById('handover-result-'+id);
+      const warning='交付核查记录已更新或缺少版本，请刷新原单并重新核对。';
+      if(target)target.textContent=warning;
+      else showError(warning);
+      return;
+    }
     const outcome=document.getElementById('handover-outcome-'+id),note=document.getElementById('handover-note-'+id);
     if(!outcome.reportValidity() || !note.reportValidity() || !note.value.trim())return;
-    body={outcome:outcome.value,note:note.value.trim()};
+    handoverFields=[outcome,note];
+    body={outcome:outcome.value,note:note.value.trim(),reviewVersion};
   } else if (action === 'close-failed-dropoff') {
     const note=document.getElementById('dropoff-contact-'+id);
     if(!note.reportValidity() || !note.value.trim())return;
     body={note:note.value.trim()};
   } else if (action === 'resolve-dispute') {
-    if (value.length < 5 || !window.confirm('确认拒收并将买家实付金额原路退回？')) return;
+    if (value.length < 5 || !window.confirm(service.deliveryProof?.review?.outcome==='NOT_DELIVERED'?'已核对商品款和运费，确认按原付款退回剩余实付金额？':'确认拒收并将买家实付金额原路退回？')) return;
     body = { resolution: 'REFUND', resolutionNote: value };
   } else return;
+  const token=authToken, generation=adminResponseGeneration;
+  let request, saved=false;
+  if(handoverFields){
+    const signature=JSON.stringify([service.deliveryProof?.photoId,body]);
+    request=handoverRequests.get(key);
+    if(request?.inFlight)return;
+    if(request?.signature!==signature){
+      request={signature,operationId:crypto.randomUUID()};
+      handoverRequests.set(key,request);
+    }
+    request.inFlight=true;
+    body.operationId=request.operationId;
+    handoverFields.forEach(field=>field.disabled=true);
+  }
   button.disabled = true;
-  const token=authToken;
-  const message = document.getElementById((action==='review-handover'?'handover-result-':'delivery-result-') + id);
+  postponeFields?.forEach(field=>field.disabled=true);
+  const message = action==='check-handover-funds'?button.nextElementSibling:document.getElementById((action==='review-handover'?'handover-result-':'delivery-result-') + id);
+  if((request || postponeFields) && message)message.textContent='正在保存…';
   try {
-    const result=await apiRequest('/delivery/platform/' + id + '/admin/' + action, { method:'POST', body:JSON.stringify(body) });
-    if(authToken!==token)return;
+    const url='/delivery/platform/' + id + '/admin/' + action;
+    if(postponeFields){
+      const previousPreview=routeQueryId;
+      const earliest=body.day??body.windows[0].day;
+      const result=await sendDeliveryOperation(session,key,url,body,
+        r=>typeof r?.day==='string' && /^\d{4}-\d{2}-\d{2}$/.test(r.day) && r.day>=earliest);
+      if(!result || !session.current())return;
+      if(message)message.textContent='已顺延至 '+result.day+'。如列表未更新，请刷新原单。';
+      if(routeQueryId===previousPreview)clearDailyRoute();
+      if(state.movingServicesById.get(id)===service)await loadMovingServices(state.currentPage.moving||1,true);
+      return;
+    }
+    const result=await apiRequest(url, { method:'POST', body:JSON.stringify(body) });
+    if(authToken!==token || generation!==adminResponseGeneration)return;
+    if(request){
+      if(action==='review-handover'?result?.review?.outcome!==body.outcome:result?.saved!==true)
+        throw new Error('暂未确认保存结果，请核对原记录或重试原内容。');
+      saved=true;
+      handoverRequests.delete(key);
+      if(message)message.textContent='已保存。如列表未更新，请刷新原单，无需重复提交。';
+      if(state.movingServicesById.get(id)===service)await loadMovingServices(state.currentPage.moving||1);
+      return;
+    }
     if(action==='close-failed-dropoff'){
       const current=state.movingServicesById.get(id);
       if(current?.quoteDetails?.failedHandover){
@@ -5392,44 +5727,125 @@ async function submitCanonicalDelivery(id, action, button) {
       }
       if(dailyRoutePreview)await previewDailyRoute();
     }else await loadMovingServices();
-  } catch (error) { if (message) message.textContent = error.message || '处理结果待核对，请刷新订单'; }
-  finally { button.disabled = false; }
+  } catch (error) {
+    if(!session.current() || saved)return;
+    const text=error.message || '处理结果待核对，请刷新订单';
+    if(action==='assign-driver' && error.status===409){
+      await loadMovingServices();
+      if(authToken!==token)return;
+      const latest=document.getElementById('delivery-result-'+id);
+      if(latest)latest.textContent=text;
+      else setMovingWorkflowMessage('info',text);
+    }else if(message)message.textContent=text;
+  }
+  finally {
+    if(request)request.inFlight=false;
+    if(!saved && session.current()){
+      button.disabled=false;
+      handoverFields?.forEach(field=>field.disabled=false);
+      postponeFields?.forEach(field=>field.disabled=false);
+    }
+  }
 }
 
+const deliveryRefundProblems = new Map([
+  ['STRIPE_REFUND_FAILED','渠道退款失败'],
+  ['STRIPE_REFUND_CANCELED','渠道退款已取消'],
+  ['STRIPE_REFUND_REQUIRES_ACTION','原退款仍需渠道处理'],
+  ['REFUND_NEEDS_RECONCILIATION','原退款结果未确认'],
+  ['STRIPE_REFUND_RETURNED_AFTER_SUCCESS','渠道报告原退款退回']
+]);
+function refundDetailMatches(detail, refundId, serviceId, before) {
+  if(detail?.refundId!==refundId || typeof detail.needsReview!=='boolean' || !Array.isArray(detail.history) ||
+      !Number.isSafeInteger(detail.amountCents) || detail.amountCents<0) return false;
+  if(before && ['paymentReference','amountCents','currency','originalPaidCents','serviceId','orderId','freightOnly']
+    .some(k=>before[k]!==detail[k]))return false;
+  const service=state.movingServicesById.get(serviceId);
+  if(detail.serviceId!==undefined && detail.serviceId!==serviceId)return false;
+  if(detail.freightOnly!==undefined && (typeof detail.freightOnly!=='boolean'||!/^AUD$/i.test(detail.currency)||
+    (detail.freightOnly && !detail.amountCents)))return false;
+  if(detail.orderId!=null && (!Number.isSafeInteger(detail.orderId) || detail.orderId<=0 ||
+    (service?.orderId!=null && Number(service.orderId)!==detail.orderId)))return false;
+  if(detail.originalPaidCents!=null && (!Number.isSafeInteger(detail.originalPaidCents) || detail.amountCents>detail.originalPaidCents))return false;
+  const quote=service?.quoteDetails;
+  const entry=[...(quote?.freightAdjustments||[]),...(quote?.freightCancellations||[])].find(r=>r.refundId===refundId);
+  if(entry && (detail.freightOnly===false || (entry.refundCents!=null && entry.refundCents!==detail.amountCents)))return false;
+  return true;
+}
 async function openRefundReview(serviceId,refundId) {
-  const target=document.getElementById('refund-review-'+serviceId+'-'+refundId),token=authToken;
-  const current=()=>authToken===token && target.isConnected;
+  const target=document.getElementById('refund-review-'+serviceId+'-'+refundId);
+  if(!target || !authToken)return;
+  const session=currentDeliverySession(),scope='refund/'+serviceId+'/'+refundId;
+  if(session.pending.has(scope))return;
+  const view={};
+  session.refundViews.set(target,view);
+  const current=()=>session.current() && target.isConnected && session.refundViews.get(target)===view;
   const url='/delivery/platform/'+serviceId+'/admin/refund-review';
+  let renderVersion=0;
   function draw(detail) {
     if(!current())return;
+    const version=++renderVersion;
     target.replaceChildren();
     const line=text=>{const p=document.createElement('p');p.textContent=text;target.append(p);};
+    const freightOnly=detail.freightOnly===true || Number.isSafeInteger(detail.retainedFreightCents);
+    const identity='配送单 #'+serviceId+(detail.orderId?' · 订单 #'+detail.orderId:'');
+    line(identity+(freightOnly?' · 仅退运费，商品款保持不变':''));
     line('原付款 '+(detail.paymentReference||'待核对'));
     if (Number.isSafeInteger(detail.originalPaidCents)) line('原付款实付 '+formatMoney(detail.originalPaidCents/100)+' '+detail.currency);
     if (Number.isSafeInteger(detail.retainedFreightCents)) line('扣留运费 '+formatMoney(detail.retainedFreightCents/100));
     const completed=detail.status==='COMPLETED' && !detail.needsReview;
     line((completed?'已退金额 ':'本次申请退款 ')+formatMoney(detail.amountCents/100));
     line('退款回执 '+(detail.reference||'尚未收到编号'));
-    line(detail.needsReview?'退款异常待处理 · '+detail.exception:completed?'退款已完成':'退款处理中');
+    line(detail.needsReview?'退款异常待处理 · '+(deliveryRefundProblems.get(detail.exception)||'人工核对'):completed?'退款已完成':'退款处理中');
+    if(freightOnly && detail.needsReview){
+      line('请先核对原付款、运费明细和全部退款。结果未知、仍在处理或已退款时，不要重复退款。');
+      line('仅在确认自动退款未成功、没有其他在途退款且人工审核通过后，由授权人员在原渠道退回应退运费。这里仅核对回执并记账。');
+    }
     for(const h of detail.history)line(formatDate(h.createdAt)+' · 管理员 #'+h.actorId+' · '+({REFUND_REVIEW_NOTE:'跟进',REFUND_REVIEW_CHECK:'渠道核对',REFUND_REVIEW_CLOSE:'结案'}[h.action]||h.action)+' · '+h.reason+(h.metadata?.originalReference?' · 原回执 '+h.metadata.originalReference:'')+(h.metadata?.checkedReference && h.metadata.checkedReference!==h.metadata.originalReference?' · 核对回执 '+h.metadata.checkedReference:'')+(h.metadata?.channelStatus?' · '+h.metadata.channelStatus:''));
     if(!detail.needsReview)return;
     function field(caption,value){const label=document.createElement('label'),input=document.createElement('input');label.textContent=caption;input.value=value||'';label.append(input);target.append(label);return input;}
-    const ref=field('原路退款回执编号',detail.reference),note=field('核对结果或跟进说明',''),status=document.createElement('p');status.setAttribute('role','status');
+    const lastCheck=detail.history.find(h=>h.action==='REFUND_REVIEW_CHECK')?.metadata;
+    const verified=freightOnly && lastCheck?.channelStatus==='succeeded' && lastCheck.amountCents===detail.amountCents &&
+      lastCheck.currency===detail.currency && lastCheck.checkedReference;
+    const ref=field('原路退款回执编号',verified||detail.reference),note=field('核对结果或跟进说明',''),status=document.createElement('p');status.setAttribute('role','status');
+    if(freightOnly)line(verified?'已查到成功回执。结案前将再次核对。':'请填写退款回执编号并查询渠道，确认退款成功后才可结案。');
     const buttons=[];
-    for(const [action,caption] of [['NOTE','保存跟进'],['CHECK','查询渠道回执'],['CLOSE','验证实付已退回并结案']]){
+    for(const [action,caption] of [['NOTE','保存跟进'],['CHECK','查询渠道回执'],['CLOSE',freightOnly?'核实运费已退回并结案':'验证实付已退回并结案']]){
       const b=document.createElement('button');b.type='button';b.textContent=caption;buttons.push(b);target.append(b);
       b.onclick=async()=>{
+        if(!current() || version!==renderVersion || b.disabled || session.pending.has(scope))return;
         if(note.value.trim().length<5){status.textContent='请填写至少五个字的处理记录。';return;}
-        if(action==='CLOSE' && !window.confirm('核实这笔原付款已退回，并关闭本次退款异常？'))return;
-        for(const button of buttons)button.disabled=true;
-        try{const next=await apiRequest(url,{method:'POST',body:JSON.stringify({action,refundId,operationId:crypto.randomUUID(),
-          note:note.value.trim(),...(action!=='NOTE' && ref.value.trim()?{reference:ref.value.trim()}:{})})});draw(next);}
-        catch(e){if(current()){status.textContent=e.message;for(const button of buttons)button.disabled=false;}}
+        if(action!=='NOTE' && !/^re_[A-Za-z0-9_]{1,200}$/.test(ref.value.trim())){status.textContent='请填写有效的原路退款回执编号。';return;}
+        if(action==='CLOSE'){
+          if(freightOnly && (!verified || ref.value.trim()!==verified || !detail.paymentReference || detail.serviceId!==serviceId)){
+            status.textContent='请先按本单本次金额查询该笔退款，渠道确认成功后再结案。';return;
+          }
+          if(!window.confirm(identity+' · '+(freightOnly?'仅退运费 ':'退款 ')+formatMoney(detail.amountCents/100)+'。核实已退回并结案？此操作不发起退款。'))return;
+        }
+        const body={action,refundId,note:note.value.trim(),...(action!=='NOTE' && ref.value.trim()?{reference:ref.value.trim()}:{})};
+        const controls=[ref,note,...buttons];
+        for(const control of controls)control.disabled=true;
+        status.textContent='正在保存…';
+        try{
+          const next=await sendDeliveryOperation(session,scope,url,body,r=>refundDetailMatches(r,refundId,serviceId,detail) &&
+            (action!=='CLOSE'||(r.status==='COMPLETED'&&!r.needsReview&&r.reference===body.reference)));
+          if(next && current())draw(next);
+        }catch(e){
+          if(current() && version===renderVersion){
+            status.textContent=e.message;
+            for(const control of controls)control.disabled=false;
+          }
+        }
       };
     }
     target.append(status);
   }
-  try{draw(await apiRequest(url+'/'+encodeURIComponent(refundId)));}
+  target.replaceChildren();
+  try{
+    const detail=await apiRequest(url+'/'+encodeURIComponent(refundId));
+    if(!refundDetailMatches(detail,refundId,serviceId))throw Error('退款详情与原单不符，请刷新后核对。');
+    draw(detail);
+  }
   catch(e){if(current())target.textContent=e.message;}
 }
 function renderMovingActionButtons(service, meta) {
@@ -5446,16 +5862,19 @@ function renderMovingActionButtons(service, meta) {
   if (service.recordState === 'CANONICAL' && service.tradeId) {
     const q=service.quoteDetails||{};
     const freight=[...(q.freightAdjustments||[]),...(q.freightCancellations||[])];
-    const refunds=(service.paymentRecords||[]).flatMap(p=>(p.refunds||[]).map(r=>({...r,
-      freightOnly:freight.some(f=>f.refundId===r.id && f.paymentId===p.id)})));
-    const exceptions=refunds.filter(r=>['STRIPE_REFUND_FAILED','STRIPE_REFUND_CANCELED','STRIPE_REFUND_REQUIRES_ACTION','REFUND_NEEDS_RECONCILIATION','STRIPE_REFUND_RETURNED_AFTER_SUCCESS'].includes(r.failureCode));
-    const exception=exceptions.find(r=>!r.freightOnly)||exceptions[0];
-    const cases=refunds.filter(r=>r===exception || (r.freightOnly && ['PENDING','COMPLETED'].includes(r.status)) || (r.status==='COMPLETED' && service.status==='REFUNDED'))
-      .filter(r=>/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(r.id));
+    const refunds=(service.paymentRecords||[]).flatMap(p=>(p.refunds||[]).map(r=>{
+      const line=freight.find(f=>f.refundId===r.id && f.paymentId===p.id);
+      return {...r,freightOnly:!!line,amount:Number.isSafeInteger(line?.refundCents)?line.refundCents/100:r.amount};
+    }));
+    const cases=refunds.filter(r=>deliveryRefundProblems.has(r.failureCode) || (r.freightOnly && ['PENDING','COMPLETED'].includes(r.status)) || (r.status==='COMPLETED' && service.status==='REFUNDED'))
+      .filter(r=>/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(r.id))
+      .sort((a,b)=>Number(deliveryRefundProblems.has(b.failureCode))-Number(deliveryRefundProblems.has(a.failureCode)));
     if(cases.length){
       const id=Number(service.id);
       refundControl=cases.map(r=>'<button type="button" class="btn-secondary" onclick="openRefundReview('+id+',\''+r.id+'\')">'+
-        (r===exception?'处理退款异常':'查看退款核对记录')+(cases.length>1 && r.amount!=null?' · '+formatMoney(r.amount):'')+'</button><div id="refund-review-'+id+'-'+r.id+'"></div>').join('');
+        (deliveryRefundProblems.has(r.failureCode)?'处理退款异常'+(r.freightOnly?' · 运费人工审核':''):'查看退款核对记录')+
+        (r.amount!=null?' · '+formatMoney(r.amount):'')+(cases.length>1?' · '+r.id.slice(-8):'')+
+        '</button><div id="refund-review-'+id+'-'+r.id+'"></div>').join('');
       if(cases.some(r=>!r.freightOnly) || service.status==='REFUNDED')return refundControl+separateRefundControl;
     }
   }
@@ -5477,21 +5896,35 @@ function renderMovingFulfillmentButtons(service, meta) {
   }
   if (canonical && state.featureFlags.platformDeliveryEnabled) {
     if(service.quoteDetails?.releasedAppointment?.source==='SELLER')return '<span>卖家已更改取货时段，等待核对新的取送路线。</span>';
-    if(service.deliveryProof?.review?.outcome==='NOT_DELIVERED' || service.quoteDetails?.failedHandover?.kind==='DROPOFF' || service.quoteDetails?.handoverFailures?.some(stop=>stop.kind==='DROPOFF') || service.quoteDetails?.redeliveryOf)return '<span>本次交付结果已记录，请在原单查看凭证及核查记录。</span>';
-    if(service.quoteDetails?.freightRebookingRequired || service.quoteDetails?.pendingDateChange || service.quoteDetails?.releasedAppointment)return '';
+    if(service.deliveryProof?.review?.outcome==='NOT_DELIVERED'){
+      const follow=service.deliveryProof.buyerFollowUp;
+      if(service.status==='REFUNDED')return '<span>原单已退款，请核对退款回执。</span>';
+      if(service.dispute?.status==='REFUND_PENDING')return '<span>已发起原路退款，等待渠道核实。</span>';
+      if(follow?.mode!=='ORIGINAL_PAYMENT' || service.deliveryProof.fundsReview?.state==='MANUAL' || service.status!=='DISPUTED')
+        return '<span>请在原单付款明细逐笔核对商品款和单独支付的运费，并核对卖家入账。避免重复退款。</span>';
+    }
+    if(service.quoteDetails?.failedHandover?.kind==='DROPOFF' || service.quoteDetails?.handoverFailures?.some(stop=>stop.kind==='DROPOFF') || service.quoteDetails?.redeliveryOf)return '<span>本次交付结果已记录，请在原单查看凭证及核查记录。</span>';
+    const recoverDropoff=!!service.pickedUpAt && !service.deliveredAt && !service.deliveryProof?.handedOverAt &&
+      ['PICKED_UP','IN_TRANSIT'].includes(service.status) && service.quoteDetails?.releasedAppointment?.source==='BUYER' &&
+      !!service.quoteDetails.releasedAppointment.id && !service.quoteDetails.giftDisposalHold && !service.quoteDetails.failedHandover;
+    if(service.quoteDetails?.freightRebookingRequired || service.quoteDetails?.pendingDateChange || (service.quoteDetails?.releasedAppointment && !recoverDropoff))return '';
+    if(service.status==='BUYER_PAID_WAITING_DRIVER' && (service.quoteDetails?.latePaymentReview || service.quoteDetails?.giftDisposalHold ||
+       service.quoteDetails?.failedHandover || service.quoteDetails?.goodsOnly && !service.quoteDetails.activeFreight ||
+       service.pickedUpAt || service.deliveredAt || service.deliveryProof?.handedOverAt))return '<span>请先核对原单付款与交接安排。</span>';
     if(paidAppointmentNeedsReview(service,service.quoteDetails))return '<span>请按卖家可取件和买家可收货的时段核对新安排。</span>';
     if(service.dispute?.status==='REFUND_PENDING')return '<span>退款处理中，渠道确认后自动更新订单及抵扣。</span>';
     const controls = {
       WAITING_PLATFORM_DELIVERY_QUOTE: ['确认买家运费（可按拼单数和里程调低，澳元）', 'confirm-quote', '确认报价', Number(service.estimatedCost || 0).toFixed(2)],
       BUYER_PAID_WAITING_DRIVER: ['配送员账号编号', 'assign-driver', '派单', Number(service.quoteDetails?.planningDriverId) || ''],
-      DISPUTED: ['拒收处理说明（至少五字）', 'resolve-dispute', '确认原路退款', ''],
+      DISPUTED: [service.deliveryProof?.review?.outcome==='NOT_DELIVERED'?'未交付核款说明（至少五字）':'拒收处理说明（至少五字）', 'resolve-dispute', '确认原路退款', ''],
     }[service.status];
     const serviceId=Number(service.id),q=service.quoteDetails||{};
     const pendingDay=service.pickedUpAt?q.agreedDropoff?.day:q.agreedPickup?.day;
     const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Australia/Adelaide',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-    const canPostpone=!service.deliveredAt && ['BUYER_PAID_WAITING_DRIVER','DRIVER_ASSIGNED','PICKED_UP'].includes(service.status) &&
+    const canPostpone=recoverDropoff || !service.deliveredAt && ['BUYER_PAID_WAITING_DRIVER','DRIVER_ASSIGNED','PICKED_UP'].includes(service.status) &&
       pendingDay>today && !q.freightRebookingRequired && !q.warehouseReleasedAt && (service.pickedUpAt || !q.tripDepartedAt);
-    const postpone=canPostpone?`<details><summary>特殊情况顺延配送</summary>
+    const postpone=canPostpone?`<details><summary>${recoverDropoff?'重新安排原单送达':'特殊情况顺延配送'}</summary>
+      ${recoverDropoff?'<p>商品已取走。请先核对货物位置，联系买家确认时段。若没有可用时段，请买家在原单重新选择收货日期。</p>':''}
       <label>从哪天起顺延 <input type="date" id="postpone-day-${serviceId}" required></label>
       <label>指定收货开始（选填） <input type="time" min="08:00" max="16:00" step="1800" id="postpone-start-${serviceId}"></label>
       <label>指定收货结束（选填） <input type="time" min="09:00" max="17:00" step="1800" id="postpone-end-${serviceId}"></label>
@@ -5501,15 +5934,41 @@ function renderMovingFulfillmentButtons(service, meta) {
     if (!controls) return (service.driverId ? '<span>已派配送员 #' + Number(service.driverId) + '</span>' : '')+
       postpone+'<span role="status" id="delivery-result-'+serviceId+'"></span>';
     const [label, action, caption, value] = controls;
+    const version=action==='assign-driver'?' data-assignment-version="'+escapeHtml(service.assignmentVersion||'')+'"':'';
     const id = Number(service.id);
     return `<label>${label} <input id="delivery-value-${id}" value="${escapeHtml(value)}" required></label>
-      <button type="button" onclick="submitCanonicalDelivery(${id},'${action}',this)" class="action-btn action-btn-blue">${caption}</button>
+      <button type="button"${version} onclick="submitCanonicalDelivery(${id},'${action}',this)" class="action-btn action-btn-blue">${caption}</button>
       ${postpone}<span role="status" id="delivery-result-${id}"></span>`;
   }
   const frozenLegacy = isPlatformDeliveryFrozenState(service, meta);
   return frozenLegacy
     ? '<span class="text-xs text-amber-700">这是一笔历史配送记录，可查看当时的取送和付款信息。</span>'
     : '<span class="text-xs text-gray-500">此记录可查看，当前没有可执行的配送操作。</span>';
+}
+
+function handoverAuditBy(actorId,createdAt,buyer=false){
+  const by=Number.isSafeInteger(actorId) && actorId>0?(buyer?'买家 #':'管理员 #')+actorId:'操作人未记录';
+  return by+(createdAt?' · '+escapeHtml(formatDateTime(createdAt,'Australia/Adelaide'))+'（阿德莱德）':'');
+}
+function renderHandoverFundHistory(history){
+  if(!Array.isArray(history))return '';
+  const actions=new Map([
+    ['CHECK_HANDOVER_FUNDS','核对商品款与运费'],
+    ['HANDOVER_CREDIT_PENDING','卖家入账待处理'],
+    ['RECONCILE_HANDOVER_CREDIT','复核卖家入账'],
+  ]);
+  const states=new Map([['RECOVERED','已扣回'],['MANUAL','待人工核对'],['NO_CREDIT','无已入账货款']]);
+  const entries=history.filter(entry=>actions.has(entry?.action));
+  if(!entries.length)return '';
+  const items=entries.map(({action,actorId,createdAt,metadata,reason})=>{
+    const lines=[actions.get(action),handoverAuditBy(actorId,createdAt)];
+    if(states.has(metadata?.state))lines.push('卖家货款 · '+states.get(metadata.state));
+    if(metadata?.goods)lines.push('商品款 · '+escapeHtml(metadata.goods));
+    if(metadata?.freight)lines.push('运费 · '+escapeHtml(metadata.freight));
+    if(reason)lines.push('说明 · '+escapeHtml(reason));
+    return '<li class="py-2 border-b">'+lines.join('<br>')+'</li>';
+  });
+  return '<details><summary>管理员核款记录（'+entries.length+' 条）</summary><ol>'+items.join('')+'</ol></details>';
 }
 
 function renderHandoverReview(service){
@@ -5520,16 +5979,31 @@ function renderHandoverReview(service){
   if(proof?.review){
     const title={HANDOVER_VERIFIED:'已核实当面交付',NOT_DELIVERED:'未完成当面交付',BUYER_CONFIRMED:'买家本人已确认收货'}[proof.review.outcome]||'已核查';
     prior='<p>交付核查 · '+title+' · '+escapeHtml(proof.review.note)+'</p>';
+    if(proof.review.reviewerId || proof.review.at)prior+='<p>'+handoverAuditBy(proof.review.reviewerId,proof.review.at,proof.review.outcome==='BUYER_CONFIRMED')+'</p>';
   }
+  prior+=renderHandoverFundHistory(service.handoverFundHistory);
   if(proof?.fundsReview)prior+='<p>'+({RECOVERED:'已扣回本单卖家入账。',MANUAL:'货款待人工处理，请核对可用余额和原入账。',NO_CREDIT:'本单没有已入账的卖家货款。'}[proof.fundsReview.state]||'')+'</p>';
+  if(proof?.review?.outcome==='NOT_DELIVERED'){
+    const paid=service.buyerPayments;
+    prior+='<p>原单核款负责人 #'+Number(proof.buyerFollowUp?.ownerId??proof.review.reviewerId)+'</p>';
+    const last=proof.buyerFollowUp?.lastCheck;
+    if(last)prior+='<p>上次核款 · 商品款 '+escapeHtml(last.goods)+' · 运费 '+escapeHtml(last.freight)+'</p>';
+    if(service.status!=='REFUNDED' && state.featureFlags.platformDeliveryEnabled)prior+=`<details data-photo="${escapeHtml(proof.photoId)}" data-previous="${escapeHtml(last?.at||'')}">
+      <summary>跟进原单款项</summary><label>商品款及凭据编号<textarea required maxlength="250"></textarea></label>
+      <label>运费及凭据编号<textarea required maxlength="250"></textarea></label>
+      <button type="button" onclick="submitCanonicalDelivery(${id},'check-handover-funds',this)">只记录核对进度，不发起退款</button><span role="status"></span></details>`;
+    if(paid)prior+='<p>原始实付 · 商品 A$'+(paid.goodsCents/100).toFixed(2)+' · 运费 A$'+(paid.freightCents/100).toFixed(2)+' · 改期 A$'+(paid.changeFeeCents/100).toFixed(2)+'。退款须另查原渠道记录。</p>';
+  }
   if(!reviewable)return prior;
+  if(typeof service.handoverReviewVersion!=='string'||!service.handoverReviewVersion.trim())
+    return prior+'<p role="status">交付核查缺少版本，请刷新原单并重新核对。</p>';
   return prior+`<details ${proof.reportedAt?'open':''}><summary>${proof.reportedAt?'核查未收货报告':'抽查交付照片'}</summary>
     ${proof.reportedAt?'<p>买家报告时间：'+escapeHtml(formatDateTime(proof.reportedAt,'Australia/Adelaide'))+'（阿德莱德）</p>':''}
     <p>请查看本单司机送达凭证、买家验货照片和说明。确认交付后按原订单结算。核实未交付将扣回已入账的商品款，可用余额不足转人工处理。</p>
     <label>核查结果 <select id="handover-outcome-${id}" required>
-    <option value="">请选择</option><option value="HANDOVER_VERIFIED">已核实当面交付</option><option value="NOT_DELIVERED">未完成当面交付</option></select></label>
-    <label>处理说明（买家可见） <textarea id="handover-note-${id}" maxlength="500" required></textarea></label>
-    <button type="button" onclick="submitCanonicalDelivery(${id},'review-handover',this)">保存核查结果</button>
+    ${proof?.fundsReview?.state==='MANUAL'?'<option value="NOT_DELIVERED">复核未交付订单的卖家入账</option>':'<option value="">请选择</option><option value="HANDOVER_VERIFIED">已核实当面交付</option><option value="NOT_DELIVERED">未完成当面交付</option>'}</select></label>
+    <label>${proof?.fundsReview?.state==='MANUAL'?'核款说明（管理员可见）':'处理说明（买家可见）'} <textarea id="handover-note-${id}" maxlength="500" required></textarea></label>
+    <button type="button" data-review-version="${escapeHtml(service.handoverReviewVersion)}" onclick="submitCanonicalDelivery(${id},'review-handover',this)">保存核查结果</button>
     <span role="status" id="handover-result-${id}"></span></details>`;
 }
 
@@ -5635,7 +6109,7 @@ function freightCancellationHistory(quote,progress) {
   return records.map(entry=>{
     const refund=entry.refundCents+(entry.extraReturn?.refundCents??0);
     const when=entry.at?' · '+escapeHtml(formatDateTime(entry.at,'Australia/Adelaide'))+'（阿德莱德）':'';
-    const labels={PENDING:'原路退款处理中',COMPLETED:'原渠道已确认退款',REVIEW:'平台正在核对原退款',FAILED:'平台正在核对原退款',NO_REFUND:'本次无应退运费'};
+    const labels={PENDING:'原路退款处理中',COMPLETED:'原渠道已确认退款',REVIEW:'运费退款待人工审核',FAILED:'运费退款待人工审核',NO_REFUND:'本次无应退运费'};
     const status=entry.status?' · '+(labels[entry.status]||'原路退款处理中'):'';
     if(entry.reason==='SELLER_RESCHEDULE')return '<p>卖家改期'+when+' · 应退运费差额 '+formatMoney(refund/100)+status+'</p>';
     const paid=entry.chargeCents+refund;
@@ -6181,6 +6655,19 @@ async function loadCommercializationSection() {
   ]);
 }
 
+function renderNonProductionIncome(data, business = false) {
+  const label = value => value ? '沙盒与演示 ' + formatMoney(value) + '（未计入收入）' : '';
+  setText(business ? 'bizSandboxPinRevenue' : 'sandboxPinRevenue', label(data.sandboxPinRevenue));
+  setText(business ? 'bizSandboxMembershipRevenue' : 'sandboxMembershipRevenue', label(data.sandboxMembershipRevenue));
+  setText(business ? 'bizUnverifiedEnvironmentAmount' : 'unverifiedEnvironmentAmount', data.unverifiedEnvironmentAmount
+    ? '置顶与会员渠道环境待核对 ' + formatMoney(data.unverifiedEnvironmentAmount) + '（未计入收入）' : '');
+}
+
+function paymentEnvironmentLabel(row) {
+  return row.paymentEnvironment === 'SANDBOX' && row.amount ? ' · 沙盒或演示，未计入收入' :
+    row.paymentEnvironment === 'UNVERIFIED' ? ' · 渠道环境待核对，未计入收入' : '';
+}
+
 async function loadCommercializationOverview() {
   const quotaFields = { buyer: 'launchBuyerUsage', seller: 'launchSellerUsage', withdrawal: 'launchWithdrawalUsage' };
   for (const id of Object.values(quotaFields)) setText(id, '—');
@@ -6188,6 +6675,7 @@ async function loadCommercializationOverview() {
     const data = await apiRequest('/admin/commercialization/overview');
     setText('bizPinnedItems', data.pinnedItems || 0);
     setText('bizPinRevenue', formatMoney(data.pinRevenue || 0));
+    renderNonProductionIncome(data, true);
     setText('bizMembershipRevenue', formatMoney(data.membershipRevenue || 0));
     setText('bizActiveMembers', data.activeMembershipUsers || 0);
     setText('bizPendingOrders', data.pendingFeatureOrders || 0);
@@ -6201,8 +6689,32 @@ async function loadCommercializationOverview() {
   }
 }
 
+let pinOrderView=null;
+const pinOrderActions=new Map();
+function pinOrderViewCurrent(view){
+  return !!view && pinOrderView===view && view.generation===adminResponseGeneration &&
+    view.token===authToken && view.adminId===adminUser?.id && view.section===state.currentSection;
+}
+function commercialRefundLabel(row) {
+  if (row?.refundReview === true || row?.status === 'REFUND_REVIEW') return '退款待核查';
+  return row?.status === 'REFUNDED' ? '已退款' : '';
+}
+function commercialRefundBadge(row) {
+  const label = commercialRefundLabel(row);
+  return label && formatStatusBadge(label, label === '已退款' ? 'default' : 'warning');
+}
+function canAdjustPaidPin(order) {
+  return order?.status === 'PAID' && !commercialRefundLabel(order) && order.canAdjustPin === true &&
+    Number.isFinite(Date.parse(order.item?.pinnedAt));
+}
+function manualPinPaymentAllowed(order){
+  return order?.status==='PENDING' && !commercialRefundLabel(order) && order.manualPaymentAllowed===true && !order.deliveryPending && paymentsAreEnabled();
+}
 async function loadPinOrders(page = 1) {
   state.currentPage.pinOrders = page;
+  const view=pinOrderView={generation:adminResponseGeneration,token:authToken,adminId:adminUser?.id,
+    section:state.currentSection,orders:new Map()};
+  setHtml('pinOrdersList','');
 
   const params = new URLSearchParams({ page: String(page), limit: '8' });
   const search = getInputValue('pinOrderSearch');
@@ -6218,6 +6730,7 @@ async function loadPinOrders(page = 1) {
 
   try {
     const data = await apiRequest(`/admin/commercialization/pin-orders?${params.toString()}`);
+    if(!pinOrderViewCurrent(view))return;
     setText('pinOrdersTotalCount', data.total || 0);
 
     if (!data.items?.length) {
@@ -6226,29 +6739,34 @@ async function loadPinOrders(page = 1) {
       return;
     }
 
+    view.orders=new Map(data.items.map(order=>[order.id,order]));
     setHtml(
       'pinOrdersList',
       data.items
         .map((order) => {
           const statusType = order.status === 'PAID' ? 'success' : order.status === 'PENDING' ? 'warning' : 'default';
+          const refund = commercialRefundBadge(order);
           return `
             <div class="border rounded p-3">
               <div class="flex justify-between items-start gap-2 mb-1">
                 <p class="font-semibold">#${order.id} · ${escapeHtml(order.packageName || order.packageCode)}</p>
-                ${formatStatusBadge(order.status, statusType)}
+                ${refund || formatStatusBadge(order.status, statusType)}
               </div>
               <p class="text-xs text-gray-600">用户：${escapeHtml(order.user?.nickname || maskEmail(order.user?.email) || `#${order.user?.id || '-'}`)}</p>
               <p class="text-xs text-gray-600">商品：${escapeHtml(order.item?.title || `#${order.item?.id || '-'}`)}</p>
-              <p class="text-xs text-gray-600">金额：${formatMoney(order.amount)} · 时长：${order.durationHours || 0}h</p>
-              <p class="text-xs text-gray-600">创建：${formatDateTime(order.createdAt)} · 到期：${formatDateTime(order.expectedExpiresAt)}</p>
+              <p class="text-xs text-gray-600">金额：${formatMoney(order.amount)} · 时长：${order.durationHours || 0}h${paymentEnvironmentLabel(order)}</p>
+              <p class="text-xs text-gray-600">创建：${formatDateTime(order.createdAt)} · ${refund ? '原定到期' : '到期'}：${formatDateTime(order.expectedExpiresAt)}</p>
               ${order.status==='PAID'?'<p class="text-xs">收款：'+(order.paymentDateMissing?'日期待核对':formatDateTime(order.paidAt))+'</p>':''}
               <div class="flex gap-2 mt-2 flex-wrap">
-                ${paymentsAreEnabled() ? `
+                ${manualPinPaymentAllowed(order) ? `
                 <button type="button" aria-label="确认置顶订单 ${order.id} 支付" onclick="updatePinOrder(${order.id}, 'CONFIRM')" class="action-btn action-btn-green">确认支付</button>
                 <button type="button" aria-label="将置顶订单 ${order.id} 标记失败" onclick="updatePinOrder(${order.id}, 'FAIL')" class="action-btn action-btn-red">标记失败</button>
-                ` : '<span class="text-xs text-gray-500">历史支付记录只读</span>'}
-                <button type="button" aria-label="取消置顶订单 ${order.id}" onclick="updatePinOrder(${order.id}, 'CANCEL_PIN')" class="action-btn action-btn-red">取消置顶</button>
-                <button type="button" aria-label="将置顶订单 ${order.id} 延长 24 小时" onclick="updatePinOrder(${order.id}, 'EXTEND_24H')" class="action-btn action-btn-blue">延长24小时</button>
+                ` : !refund && order.deliveryPending?'<span>Apple 已核实，权益待恢复。请核对原单，不要重复购买。</span>':'<span class="text-xs text-gray-500">历史支付记录只读</span>'}
+                ${canAdjustPaidPin(order) ? `
+                <p class="text-xs w-full">当前置顶至 ${formatDateTime(order.item.pinnedAt)}。取消仅移除本单时长，不退款。</p>
+                <button type="button" aria-label="取消置顶订单 ${order.id}" onclick="updatePinOrder(${order.id}, 'CANCEL_PIN', ${Date.parse(order.item.pinnedAt)}, ${Date.parse(order.appliedBaseFrom)})" class="action-btn action-btn-red">取消本单置顶</button>
+                <button type="button" aria-label="将置顶订单 ${order.id} 延长 24 小时" onclick="updatePinOrder(${order.id}, 'EXTEND_24H', ${Date.parse(order.item.pinnedAt)})" class="action-btn action-btn-blue">延长24小时</button>
+                ` : !refund && order.status === 'PAID' ? '<span class="text-xs text-gray-500">该笔权益已结束或已被后续调整覆盖</span>' : ''}
               </div>
             </div>
           `;
@@ -6258,29 +6776,47 @@ async function loadPinOrders(page = 1) {
 
     renderPagination('pinOrdersPagination', page, data.totalPages || 1, loadPinOrders);
   } catch (error) {
+    if(!pinOrderViewCurrent(view))return;
     showError(`加载置顶订单失败: ${error.message}`);
   }
 }
 
-async function updatePinOrder(orderId, action) {
-  if (['CONFIRM', 'FAIL', 'CANCEL'].includes(String(action).toUpperCase()) && !paymentsAreEnabled()) {
+async function updatePinOrder(orderId, action, expiresAt, baseFrom) {
+  const manual=['CONFIRM','FAIL','CANCEL'].includes(action);
+  if (manual && !paymentsAreEnabled()) {
     showError(paymentsUnavailableMessage);
     return;
   }
+  const view=pinOrderView,order=view?.orders.get(orderId);
+  const allowed=()=>pinOrderViewCurrent(view) && !!view.token && (manual?manualPinPaymentAllowed(order):
+    ['CANCEL_PIN','EXTEND_24H'].includes(action) && canAdjustPaidPin(order) &&
+    Date.parse(order.item?.pinnedAt)===expiresAt);
+  if(!allowed()){showError('置顶订单状态或操作权限已变化，请刷新原单核对。');return;}
+  if(pinOrderActions.has(orderId))return;
   const actionLabel = pinOrderActionLabel(action);
-  const reason = await promptReason(`置顶订单操作：${actionLabel}`, true);
-  if (reason === null) return;
-  if (!(await confirmCriticalAction(`置顶订单执行：${actionLabel}`, reason))) return;
-
+  const expectedPinnedAt = Number.isFinite(expiresAt) ? new Date(expiresAt).toISOString() : undefined;
+  const change = action === 'CANCEL_PIN' ? (baseFrom > Date.now() ? '保留至 ' + formatDateTime(baseFrom) : '立即结束') :
+    action === 'EXTEND_24H' ? '延长至 ' + formatDateTime(expiresAt + 86400000) : '';
+  if (change && !expectedPinnedAt) { showError('请刷新置顶订单后操作。'); return; }
+  const impact = change ? `。原截止 ${formatDateTime(expectedPinnedAt)}，${change}。付款记录不变，不退款。` : '';
+  pinOrderActions.set(orderId,view);
   try {
+    const reason = await promptReason(`置顶订单 #${orderId} · ${actionLabel}`, true);
+    if (reason === null || !allowed()) return;
+    if (!(await confirmCriticalAction(`置顶订单 #${orderId} · ${actionLabel}${impact}`, reason)) || !allowed()) return;
     await apiRequest(`/admin/commercialization/pin-orders/${orderId}`, {
       method: 'PATCH',
-      body: JSON.stringify({ action, reason }),
+      body: JSON.stringify({ action, reason, expectedPinnedAt }),
     });
+    if(!pinOrderViewCurrent(view))return;
     await loadPinOrders(state.currentPage.pinOrders);
-    await loadCommercializationOverview();
+    if(view.generation===adminResponseGeneration && view.token===authToken)await loadCommercializationOverview();
   } catch (error) {
+    if(!pinOrderViewCurrent(view))return;
     showError(`置顶订单操作失败: ${error.message}`);
+    if(error.code==='APPLE_VERIFICATION_REQUIRED' || error.status===409)await loadPinOrders(state.currentPage.pinOrders);
+  } finally {
+    if(pinOrderActions.get(orderId)===view)pinOrderActions.delete(orderId);
   }
 }
 
@@ -6292,8 +6828,10 @@ async function loadMemberships(page = 1) {
   if (search) params.set('search', search);
   if (status) params.set('status', status);
 
+  const current = beginAdminList('memberships',params);
   try {
     const data = await apiRequest(`/admin/commercialization/memberships?${params.toString()}`);
+    if (!current()) return;
     setText('membershipsTotalCount', data.total || 0);
 
     if (!data.items?.length) {
@@ -6310,12 +6848,12 @@ async function loadMemberships(page = 1) {
           <div class="border rounded p-3">
             <div class="flex justify-between items-start gap-2">
               <p class="font-semibold">订单 #${item.id} · 用户 #${item.user?.id || '-'}</p>
-              ${formatStatusBadge(item.isActive ? 'active' : 'inactive', item.isActive ? 'success' : 'default')}
+              ${commercialRefundBadge(item) || formatStatusBadge(item.isActive ? 'active' : 'inactive', item.isActive ? 'success' : 'default')}
             </div>
             <p class="text-xs text-gray-600">用户：${escapeHtml(item.user?.nickname || maskEmail(item.user?.email) || '-')}</p>
-            <p class="text-xs text-gray-600">来源：${escapeHtml(item.source || '-')} · 金额：${formatMoney(item.amount)}</p>
+            <p class="text-xs text-gray-600">来源：${escapeHtml(item.source || '-')} · 金额：${formatMoney(item.amount)}${paymentEnvironmentLabel(item)}</p>
             ${item.status==='PAID'?'<p class="text-xs">收款：'+(item.paymentDateMissing?'日期待核对':formatDateTime(item.paidAt))+'</p>':''}
-            <p class="text-xs text-gray-600">开始：${formatDateTime(item.startAt)} · 到期：${formatDateTime(item.expiresAt)}</p>
+            <p class="text-xs text-gray-600">开始：${formatDateTime(item.startAt)} · ${commercialRefundLabel(item) ? '原定到期' : '到期'}：${formatDateTime(item.expiresAt)}</p>
           </div>
         `
         )
@@ -6324,11 +6862,12 @@ async function loadMemberships(page = 1) {
 
     renderPagination('membershipsPagination', page, data.totalPages || 1, loadMemberships);
   } catch (error) {
-    showError(`加载会员记录失败: ${error.message}`);
+    if (current()) showError(`加载会员记录失败: ${error.message}`);
   }
 }
 
 async function openGrantMembershipPrompt() {
+  if (!membershipGrantsAllowed()) return showError('本版本暂未开放月卡。');
   const userId = Number((await promptText('输入用户ID：', '', {
     title: '赠送会员（不收款）',
     label: '用户ID',
@@ -6363,8 +6902,10 @@ async function openGrantMembershipPrompt() {
 async function loadRewardRecords(page = 1) {
   state.currentPage.rewardRecords = page;
   const params = new URLSearchParams({ page: String(page), limit: '8' });
+  const current = beginAdminList('rewardRecords',params);
   try {
     const data = await apiRequest(`/admin/commercialization/rewards?${params.toString()}`);
+    if (!current()) return;
     setText('rewardRecordsTotalCount', data.total || 0);
     if (!data.items?.length) {
       setHtml('rewardRecordsList', '<div class="text-gray-500 text-sm">暂无奖励记录</div>');
@@ -6392,41 +6933,122 @@ async function loadRewardRecords(page = 1) {
     );
     renderPagination('rewardRecordsPagination', page, data.totalPages || 1, loadRewardRecords);
   } catch (error) {
-    showError(`加载奖励记录失败: ${error.message}`);
+    if (current()) showError(`加载奖励记录失败: ${error.message}`);
+  }
+}
+
+let balanceRewardBusy = null;
+async function grantBalanceReward(userId, token) {
+  if (balanceRewardBusy || !token || token !== authToken || !paymentsAreEnabled()) return;
+  if (!Number.isSafeInteger(adminUser?.id) || !Number.isSafeInteger(userId) || userId <= 0) {
+    showError('请核对管理员登录状态和收款用户编号。');
+    return;
+  }
+  const attempt=balanceRewardBusy={adminId:adminUser.id,generation:adminResponseGeneration};
+  const current=()=>balanceRewardBusy===attempt && token===authToken &&
+    adminUser?.id===attempt.adminId && adminResponseGeneration===attempt.generation;
+  const slot = `reown.balanceReward.${attempt.adminId}.${userId}`;
+  let original;
+  try {
+    // Persist before the first POST so reloading this tab cannot turn a lost receipt into a second credit.
+    const saved = sessionStorage.getItem(slot);
+    if (saved) {
+      original = JSON.parse(saved);
+    } else {
+      const value = await promptText('请输入余额奖励金额（澳元）', '', {
+        title: '发放余额奖励', label: '金额（A$）', confirmText: '继续',
+      });
+      if (!current() || value === null) return;
+      const rewardValue = value.trim();
+      if (!/^\d{1,8}(?:\.\d{1,2})?$/.test(rewardValue) || Number(rewardValue) <= 0) {
+        showError('请输入正数金额，最多保留两位小数。');
+        return;
+      }
+      const reason = await promptReason('余额奖励发放原因', true);
+      if (!current() || reason === null) return;
+      original = { requestKey: crypto.randomUUID(), rewardValue, reason };
+    }
+    const action = saved ? '重试上次未收到回执的申请，已发放的奖励不会重复入账' : '发放余额奖励';
+    if (!(await confirmCriticalAction(`${action} · 用户 #${userId} · ${formatMoney(original.rewardValue)}`, original.reason))) return;
+    if (!current() || !paymentsAreEnabled()) return;
+    sessionStorage.setItem(slot, JSON.stringify(original));
+    const result = await apiRequest('/admin/commercialization/rewards/grant', {
+      method: 'POST',
+      body: JSON.stringify({
+        userId, rewardType: 'BALANCE', source: 'admin_dashboard',
+        requestKey: original.requestKey, rewardValue: original.rewardValue, reason: original.reason,
+      }),
+    });
+    if(!current())return;
+    const receipt=result?.payload;
+    if(result?.success!==true || receipt?.requestKey!==original.requestKey ||
+       receipt.amount!==Number(original.rewardValue) || !Number.isSafeInteger(receipt.walletLogId) ||
+       receipt.walletLogId<=0 || typeof receipt.replayed!=='boolean')throw new Error('未收到对应的奖励回执。');
+    sessionStorage.removeItem(slot);
+    showSuccess(receipt.replayed ? '已核对原奖励，余额未重复增加。' : '余额奖励已发放。');
+    await Promise.allSettled([loadRewardRecords(state.currentPage.rewardRecords), loadCommercializationOverview()]);
+  } catch (error) {
+    if (!current()) return;
+    if (['INVALID_REWARD_AMOUNT', 'INVALID_REWARD_KEY', 'REWARD_ACCOUNT_UNAVAILABLE'].includes(error.code)) {
+      sessionStorage.removeItem(slot);
+      showError(error.message);
+    } else if (error.code === 'REWARD_KEY_CONFLICT') {
+      showError(error.message);
+    } else {
+      showError('余额奖励未能核实。请在本页为同一用户重试原申请，并核对回执。');
+    }
+  } finally {
+    if(balanceRewardBusy===attempt)balanceRewardBusy=null;
   }
 }
 
 async function openGrantRewardPrompt() {
+  const token = authToken;
+  const generation=adminResponseGeneration,adminId=adminUser?.id;
+  const current=()=>generation===adminResponseGeneration && token===authToken && adminId===adminUser?.id;
   const userId = Number((await promptText('输入用户ID：', '', {
     title: '发放奖励',
     label: '用户ID',
     confirmText: '继续',
     confirmVariant: 'dark',
   })) || 0);
-  if (!userId) return;
-  const rewardInput = await promptText(paymentsAreEnabled() ? '奖励类型（置顶 / 会员30天 / 积分 / 余额）' : '奖励类型（置顶 / 会员30天 / 积分；余额暂未开放）', '置顶', {
+  if (!current() || !userId) return;
+  const options = ['置顶', ...(membershipGrantsAllowed() ? ['会员30天'] : []), '积分'];
+  const rewardInput = await promptText('奖励类型（' + options.join(' / ') + (paymentsAreEnabled() ? ' / 余额）' : '，余额暂未开放）'), '置顶', {
     title: '发放奖励',
     label: '奖励类型',
     confirmText: '继续',
     confirmVariant: 'dark',
   });
-  if (rewardInput === null) return;
+  if (!current() || rewardInput === null) return;
   const rewardType = normalizeRewardType(rewardInput);
+  if (rewardType === 'MEMBERSHIP_30D' && !membershipGrantsAllowed()) return showError('本版本暂未开放月卡。');
   if (!rewardType) return;
   if (rewardType === 'BALANCE' && !paymentsAreEnabled()) {
     showError(paymentsUnavailableMessage);
     return;
   }
-  const rewardValue = await promptText('奖励值（例如 24h / 100 / 10.00）', '', {
+  if (rewardType === 'BALANCE') return grantBalanceReward(userId, token);
+  if (!['PIN_CREDIT','POINTS','MEMBERSHIP_30D'].includes(rewardType)) {
+    showError('暂不支持该奖励类型，请从提示中的选项选择。');
+    return;
+  }
+  const rewardValue = rewardType === 'MEMBERSHIP_30D' ? '30' : await promptText(
+    rewardType === 'PIN_CREDIT' ? '本人在售商品的置顶小时数（24 或 72）' : '积分数量（仅计入积分记录）',
+    rewardType === 'PIN_CREDIT' ? '24' : '100', {
     title: '发放奖励',
     label: '奖励值',
     required: false,
     confirmText: '继续',
     confirmVariant: 'dark',
   });
-  if (rewardValue === null) return;
+  if (!current() || rewardValue === null) return;
+  if (rewardType === 'PIN_CREDIT' && !/^(24|72)h?$/i.test(rewardValue.trim())) {
+    showError('置顶时长仅支持 24 或 72 小时。');
+    return;
+  }
   const reason = await promptReason('奖励发放原因', true);
-  if (reason === null) return;
+  if (!current() || reason === null) return;
 
   try {
     await apiRequest('/admin/commercialization/rewards/grant', {
@@ -6439,11 +7061,12 @@ async function openGrantRewardPrompt() {
         source: 'admin_dashboard',
       }),
     });
+    if (!current()) return;
     showSuccess('奖励发放成功');
     await loadRewardRecords(state.currentPage.rewardRecords);
     await loadCommercializationOverview();
   } catch (error) {
-    showError(`奖励发放失败: ${error.message}`);
+    if(current())showError(`奖励发放失败: ${error.message}`);
   }
 }
 
@@ -6786,7 +7409,7 @@ function buildWithdrawalDetailHtml(request) {
 
       ${
         !withdrawalsAreEnabled()
-          ? `<div class="rounded border border-amber-200 bg-amber-50 p-4">${escapeHtml(paymentsUnavailableMessage)} 当前记录状态：${escapeHtml(withdrawalStatusLabel(request.status))}。</div>`
+          ? `<div class="rounded border border-amber-200 bg-amber-50 p-4">${escapeHtml(withdrawalReadOnlyMessage())} 当前记录状态：${escapeHtml(withdrawalStatusLabel(request.status))}。</div>`
           : (request.processing || request.receiptReviewAvailable)
           ? (request.receiptReviewAvailable ? `<button type="button" class="action-btn" onclick="openWithdrawalActionDialog(${request.id}, 'CHECK_STRIPE')">核对原打款回执</button>` : '<p class="rounded border border-amber-200 bg-amber-50 p-4">Stripe 正在处理。等待银行渠道回执。</p>')
           : isPending
@@ -6813,6 +7436,35 @@ function buildWithdrawalDetailHtml(request) {
   `;
 }
 
+let withdrawalDetail=null;
+const withdrawalWrites=new Map();
+
+function canManageWithdrawal(row, action) {
+  if (!withdrawalsAreEnabled() || !row) return false;
+  if (action==='CHECK_STRIPE') return row.receiptReviewAvailable === true &&
+    row.payoutMode?.startsWith('STRIPE') && ['PENDING','PAID'].includes(row.status);
+  if (row.status!=='PENDING' || row.processing || row.receiptReviewAvailable) return false;
+  if (action==='START_STRIPE') return row.payoutMode?.startsWith('STRIPE') === true;
+  if (action==='PAID') return row.payoutMode==='MANUAL';
+  return action==='REJECT' || action==='FAILED';
+}
+
+function withdrawalConfirmation(row, action, result) {
+  const receipt=result?.withdrawal;
+  const expected={PAID:['PAID'], REJECT:['REJECTED'], FAILED:['FAILED'],
+    START_STRIPE:['PENDING','PAID','FAILED'], CHECK_STRIPE:['PENDING','PAID','FAILED']};
+  if (result?.success!==true || receipt?.id!==row.id || !Number.isFinite(row.amount) || receipt.amount!==row.amount ||
+      receipt.currency!==row.currency || receipt.payoutMode!==row.payoutMode ||
+      receipt.feeCents!==row.feeCents || receipt.netCents!==row.netCents ||
+      !expected[action]?.includes(receipt.status) || receipt.processing!==(receipt.status==='PENDING')) {
+    throw new Error('未收到与原提现申请一致的回执，请核对最新状态。');
+  }
+  if (receipt.status==='FAILED' && action==='START_STRIPE') throw new Error('原渠道回执显示打款失败，请核对原申请。');
+  if (action==='CHECK_STRIPE') return '原渠道已核对，当前状态为'+withdrawalStatusLabel(receipt.status);
+  if (receipt.status==='PENDING') return '提现已批准，等待银行回执。';
+  return {PAID:'提现已打款。',REJECTED:'提现已驳回。',FAILED:'提现已标记失败。'}[receipt.status];
+}
+
 function openWithdrawalDetail(withdrawalId) {
   const request = state.withdrawalsById.get(Number(withdrawalId));
   if (!request) {
@@ -6820,11 +7472,12 @@ function openWithdrawalDetail(withdrawalId) {
     return;
   }
   openDetailDrawer(`提现详情 #${request.id}`, buildWithdrawalDetailHtml(request));
+  withdrawalDetail=request;
 }
 
 async function openWithdrawalActionDialog(withdrawalId, action) {
   if (!withdrawalsAreEnabled()) {
-    showError(paymentsUnavailableMessage);
+    showError(withdrawalReadOnlyMessage());
     return;
   }
   const request = state.withdrawalsById.get(Number(withdrawalId));
@@ -6833,6 +7486,14 @@ async function openWithdrawalActionDialog(withdrawalId, action) {
     return;
   }
 
+  const id=request.id, token=authToken, generation=adminResponseGeneration;
+  const sessionCurrent=()=>authToken===token && generation===adminResponseGeneration;
+  const current=()=>sessionCurrent() && state.withdrawalsById.get(id)===request;
+  if (!token || !canManageWithdrawal(request,action)) return;
+  if (withdrawalWrites.has(id)) {
+    showError('这笔提现正在核对，请等待本次处理结果。');
+    return;
+  }
   const actionLabel = action === 'CHECK_STRIPE' ? '核对原打款回执' : action === 'START_STRIPE' ? '批准 Stripe 提现' : withdrawalActionLabel(action);
   const result = await openAdminDialog({
     title: actionLabel,
@@ -6882,16 +7543,22 @@ async function openWithdrawalActionDialog(withdrawalId, action) {
     presentation: 'drawer',
   });
 
-  if (!result.confirmed) return;
-
+  if (!result.confirmed || !current() || withdrawalWrites.has(id)) return;
+  if (!canManageWithdrawal(request,action)) {
+    showError(withdrawalReadOnlyMessage());
+    return;
+  }
   const reason = String(result.values?.reason || '').trim();
   if (reason.length < 3) {
     showError('处理原因至少 3 个字符');
     return;
   }
 
+  const attempt={};
+  withdrawalWrites.set(id,attempt);
+  if (withdrawalDetail===request) closeDetailDrawer();
   try {
-    const outcome=await apiRequest(`/admin/withdrawals/${withdrawalId}`, {
+    const outcome=await apiRequest(`/admin/withdrawals/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({
         action,
@@ -6900,16 +7567,20 @@ async function openWithdrawalActionDialog(withdrawalId, action) {
         payoutReference: String(result.values?.payoutReference || '').trim(),
       }),
     });
-    const confirmation={CHECK_STRIPE:'原渠道已核对，当前状态为'+withdrawalStatusLabel(outcome.withdrawal?.status),
-      START_STRIPE:'提现已批准，等待银行回执。',PAID:'提现已打款。',REJECT:'提现已驳回。',FAILED:'提现已标记失败。'};
-    showSuccess(confirmation[action]||'提现状态已更新。');
-    closeDetailDrawer();
-    await loadWithdrawals(state.currentPage.withdrawals || 1);
-    if (state.currentSection === 'dashboard') {
-      await loadDashboard();
-    }
+    if (!current()) return;
+    showSuccess(withdrawalConfirmation(request,action,outcome));
   } catch (error) {
-    showError(`处理提现失败: ${error.message}`);
+    if (current()) showError(`提现处理结果需核对：${error.message}`);
+  } finally {
+    // The bank may have received a command even when the HTTP result was lost.
+    // Re-read the original page before showing any more actions on this request.
+    if (withdrawalWrites.get(id)===attempt) {
+      withdrawalWrites.delete(id);
+      if (sessionCurrent() && state.withdrawalsById.has(id)) {
+        await loadWithdrawals(state.currentPage.withdrawals || 1);
+        if (sessionCurrent() && state.currentSection==='dashboard') await loadDashboard();
+      }
+    }
   }
 }
 
@@ -6920,6 +7591,10 @@ async function loadWithdrawalsSection() {
 
 async function loadWithdrawals(page = 1) {
   state.currentPage.withdrawals = page;
+  state.withdrawalsById.clear();
+  if (withdrawalDetail) closeDetailDrawer();
+  setHtml('withdrawalsPagination','');
+  for (const id of ['withdrawalsTotalCount','withdrawalsTotalCountFooter','withdrawalsRequestCount','withdrawalsTotalAmount']) setText(id,'—');
 
   const params = new URLSearchParams({ page: String(page), limit: '8' });
   const search = getInputValue('withdrawalSearch');
@@ -6934,8 +7609,10 @@ async function loadWithdrawals(page = 1) {
   if (dateTo) params.set('dateTo', dateTo);
   if (sortOrder) params.set('sortOrder', sortOrder);
 
+  const current = beginAdminList('withdrawals',params);
   try {
     const data = await apiRequest(`/admin/withdrawals?${params.toString()}`);
+    if (!current()) return;
     const items = Array.isArray(data.items) ? data.items : [];
     state.withdrawalsById = new Map(items.map((item) => [item.id, item]));
 
@@ -6955,7 +7632,7 @@ async function loadWithdrawals(page = 1) {
     setHtml('withdrawalsList', items.map((request) => renderWithdrawalListItem(request)).join(''));
     renderPagination('withdrawalsPagination', page, data.totalPages || 1, loadWithdrawals);
   } catch (error) {
-    showError(`加载提现申请失败: ${error.message}`);
+    if (current()) showError(`加载提现申请失败: ${error.message}`);
   }
 }
 
@@ -6963,6 +7640,9 @@ let featureFlagsLoadGeneration = 0;
 async function loadFeatureFlags() {
   const generation = ++featureFlagsLoadGeneration, token = authToken;
   state.featureFlags.loaded = false;
+  state.featureFlags.withdrawalsEnabled = false;
+  state.featureFlags.paymentsEnabled = false;
+  syncBatchControls();
   setText('listingReviewFlagStatus', '正在读取审核状态…');
   try {
     const [data, review] = await Promise.all([apiRequest('/admin/feature-flags'), readCurrentReviewSummary()]);
@@ -6970,6 +7650,7 @@ async function loadFeatureFlags() {
     const flags = data.flags || {};
     state.featureFlags.paymentsEnabled = flags.paymentsEnabled === true;
     state.featureFlags.withdrawalsEnabled = flags.withdrawalsEnabled === true;
+    state.featureFlags.withdrawalsMessage = String(flags.withdrawalsMessage || '').trim();
     const setCheckbox = (id, value) => {
       const el = document.getElementById(id);
       if (el) el.checked = Boolean(value);
@@ -6979,8 +7660,12 @@ async function loadFeatureFlags() {
       if (el) el.value = value ?? '';
     };
 
-    setCheckbox('flagBatchPublishEnabled', flags.batchPublishEnabled);
-    setCheckbox('flagPaidPinEnabled', paymentsAreEnabled() && flags.paidPinEnabled === true);
+    syncBatchControls(flags.batchPublishAllowed === true, flags.membershipGrantEnabled === true);
+    setCheckbox('flagBatchPublishEnabled', flags.batchPublishAllowed === true && flags.batchPublishEnabled === true);
+    state.featureFlags.paidPinEnabled = flags.paidPinEnabled === true;
+    setCheckbox('flagPaidPinEnabled', state.featureFlags.paidPinEnabled);
+    const pinCheckbox = document.getElementById('flagPaidPinEnabled');
+    if (pinCheckbox) { pinCheckbox.disabled = true; pinCheckbox.indeterminate = typeof flags.paidPinEnabled !== 'boolean'; }
     setCheckbox('flagMembershipPurchaseEnabled', paymentsAreEnabled() && flags.membershipPurchaseEnabled === true);
     setCheckbox('flagFeedbackRewardEnabled', flags.feedbackRewardEnabled);
     setCheckbox('flagOfflineServiceEnabled', flags.offlineServiceEnabled);
@@ -7004,12 +7689,16 @@ async function loadFeatureFlags() {
   } catch (error) {
     if (token !== authToken || generation !== featureFlagsLoadGeneration) return;
     state.featureFlags.loaded = false;
+    syncBatchControls();
     setText('listingReviewFlagStatus', '配置读取失败，请刷新后再操作。');
     const reviewCheckbox = document.getElementById('flagItemReviewEnabled');
     if (reviewCheckbox) { reviewCheckbox.checked = false; reviewCheckbox.indeterminate = true; }
     state.featureFlags.paymentsEnabled = false;
     state.featureFlags.withdrawalsEnabled = false;
     state.featureFlags.platformDeliveryEnabled = false;
+    state.featureFlags.paidPinEnabled = false;
+    const pinCheckbox = document.getElementById('flagPaidPinEnabled');
+    if (pinCheckbox) pinCheckbox.indeterminate = true;
     for (const id of ['flagPaidPinEnabled', 'flagMembershipPurchaseEnabled']) {
       const el = document.getElementById(id);
       if (el) el.checked = false;

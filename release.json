@@ -1,7 +1,6 @@
 {
-  "adminCommit": "7afe20e34c5d39943dce05ead829df1b9d8aa1fe",
-  "backendCommit": "bb2dafb16b33898c44bff50bf6208156c7e4ab64",
-  "backendManifestSha256": "0a98942db22aaa0353b492ff012f79cd6b3e9c7319111c86027bcaba9821470b",
-  "release": "2026-11-11-service-six-fixes",
-  "adminServiceCommerceSha256": "42444443497661eb90b697d68a508cb076268e368aa17300f112a9862b04f63f"
+  "release": "2026-12-21-ReOwn-1.1-RC4",
+  "backendManifestSha256": "97fa93b6affce436037500aa9364b763d4f262c0ef71df9701bf504012380330",
+  "adminManifestSha256": "7122e173817ae66043797988fc94e956719c9b1d8fb09e73f85b4632aba2a0ef",
+  "adminServiceCommerceSha256": "53ddfc7da16e87e5b3fa3e1703a48ad6203238464041c50f35ea806ca2efa5d3"
 }

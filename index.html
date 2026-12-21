@@ -4,13 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ReOwn 管理后台</title>
-  <link rel="stylesheet" href="service-commerce.css?v=20261106-runtime-sync" />
-  <link rel="stylesheet" href="service-dispatch.css?v=20261115-market-review" />
+  <link rel="stylesheet" href="service-commerce.css?v=15dfc1dca670" />
+  <link rel="stylesheet" href="service-dispatch.css?v=1dc67298dfda" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
-  <link rel="stylesheet" href="service-field.css?v=20261106-runtime-sync">
-  <link rel="stylesheet" href="service-resources.css?v=20261106-runtime-sync">
-  <link rel="stylesheet" href="service-operations.css?v=20261107-operations">
+  <link rel="stylesheet" href="service-field.css?v=8cea3b5acd80">
+  <link rel="stylesheet" href="service-resources.css?v=26031adebf56">
+  <link rel="stylesheet" href="service-operations.css?v=47408009d273">
 </head>
 <body class="bg-gray-50">
   <nav class="bg-white shadow-sm border-b">
@@ -48,8 +48,11 @@
   </div>
 
   <div id="mainContent" class="hidden">
+    <button id="adminNavToggle" type="button" aria-expanded="false" aria-controls="adminNavigation" onclick="toggleAdminNavigation()">
+      <span>管理菜单</span><span id="adminNavCurrent">数据统计</span>
+    </button>
     <div class="flex">
-      <aside class="w-64 shrink-0 bg-white border-r h-[calc(100vh-64px)] sticky top-16 overflow-y-auto">
+      <aside id="adminNavigation" class="w-64 shrink-0 bg-white border-r h-[calc(100vh-64px)] sticky top-16 overflow-y-auto">
         <nav class="py-4" aria-label="管理功能">
           <p class="px-5 mb-2 text-xs text-gray-500">日常处理</p>
           <a href="#" onclick="showSection('dashboard')" class="menu-item active"><i class="fas fa-chart-line mr-3"></i>数据统计</a>
@@ -165,8 +168,8 @@
             <div class="card"><p class="label">待处理纠纷</p><p id="pendingDisputes" class="metric-sm">-</p></div>
             <button type="button" onclick="ServiceCommerceAdmin.openReviewQueue()" class="card text-left"><span class="label block">待审核商品</span><span id="pendingReviewItems" class="metric-sm block">-</span></button>
             <div class="card"><p class="label">置顶中商品</p><p id="pinnedItems" class="metric-sm">-</p></div>
-            <div class="card"><button hidden type="button" id="undatedIncome" class="text-xs text-amber-700 underline" onclick="openSectionWithPreset('commercialization','undated')"></button><p class="label">置顶收入</p><p id="pinRevenue" class="metric-sm">-</p></div>
-            <div class="card"><p class="label">会员收入</p><p id="membershipRevenue" class="metric-sm">-</p></div>
+            <div class="card"><button hidden type="button" id="undatedIncome" class="text-xs text-amber-700 underline" onclick="openSectionWithPreset('commercialization','undated')"></button><p class="label">置顶收入</p><p id="pinRevenue" class="metric-sm">-</p><p id="sandboxPinRevenue" class="text-xs text-slate-600"></p><p id="unverifiedEnvironmentAmount" class="text-xs text-amber-800"></p></div>
+            <div class="card"><p class="label">会员收入</p><p id="membershipRevenue" class="metric-sm">-</p><p id="sandboxMembershipRevenue" class="text-xs text-slate-600"></p></div>
             <button type="button" onclick="openSectionWithPreset('offline', 'pending')" class="card text-left"><span class="label block">线下服务待处理</span><span id="offlineServicePendingCount" class="metric-sm block">-</span></button>
             <div class="card"><p class="label">待处理提现</p><p id="pendingWithdrawals" class="metric-sm">-</p><p id="pendingWithdrawalAmount" class="text-xs text-gray-500 mt-1">-</p></div>
           </div>
@@ -245,10 +248,13 @@
           <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div class="card"><h3 class="font-semibold mb-2">最近会话</h3><div id="supportThreads" class="space-y-2"></div><button id="supportMoreThreads" hidden class="btn-gray mt-2">更早会话</button></div>
             <div class="card md:col-span-2"><h3 id="supportTarget" class="font-semibold mb-2">选择用户开始对话</h3>
-              <button id="supportOlder" hidden class="btn-gray">更早消息</button><div id="supportMessages" class="space-y-3 overflow-y-auto my-3" style="max-height:55vh"></div>
+              <button id="supportOlder" hidden class="btn-gray">更早消息</button>
+              <button id="supportFirstUnread" hidden class="btn-dark">跳到首条未读</button>
+              <div id="supportMessages" tabindex="0" aria-label="会话消息" class="space-y-3 overflow-y-auto my-3" style="max-height:55vh"></div>
               <form id="supportComposer" hidden><label for="supportBody">发给该用户</label><textarea id="supportBody" maxlength="2000" rows="2" class="input w-full" required></textarea>
                 <button id="supportSend" class="btn-red mt-2" type="submit">发送</button></form>
               <p id="supportStatus" role="status" class="mt-2 text-sm text-gray-600"></p>
+              <button type="button" id="supportRetryRefresh" hidden class="btn-gray mt-2">仅刷新会话</button>
             </div>
           </div>
         </section>
@@ -306,11 +312,11 @@
           </div>
 
           <div class="card overflow-x-auto">
-            <table class="min-w-full text-sm">
+            <table id="adminUsersTable" class="admin-stackable min-w-full text-sm">
               <thead class="bg-gray-50 text-gray-500 uppercase text-xs">
                 <tr>
                   <th class="th">
-                    <input id="selectAllUsers" type="checkbox" onchange="toggleSelectAllUsers(this.checked)" />
+                    <input id="selectAllUsers" aria-label="全选本页用户" type="checkbox" onchange="toggleSelectAllUsers(this.checked)" />
                   </th>
                   <th class="th">ID</th>
                   <th class="th">头像</th>
@@ -343,7 +349,7 @@
             <h2 class="title">举报处理</h2>
             <div class="flex gap-2">
               <button onclick="clearSectionFilters('reports')" class="btn-gray">清空筛选</button>
-              <button onclick="batchResolveReports('DELETE_CONTENT')" class="btn-gray">批量删内容</button>
+              <button onclick="batchResolveReports('DELETE_CONTENT')" class="btn-gray">批量下架商品</button>
               <button onclick="batchResolveReports('BAN_USER')" class="btn-gray">批量封禁</button>
               <button onclick="batchResolveReports('REJECT')" class="btn-gray">批量驳回</button>
               <button onclick="loadReports(1)" class="btn-gray">刷新</button>
@@ -611,7 +617,7 @@
           </div>
 
           <div class="card overflow-x-auto">
-            <table class="ledger-table text-sm">
+            <table class="admin-stackable ledger-table text-sm">
               <thead class="bg-gray-50 text-gray-500 uppercase text-xs">
                 <tr>
                   <th class="th">流水ID</th>
@@ -659,23 +665,21 @@
           </div>
 
           <div class="mb-8">
-            <h3 class="text-xl font-bold mb-3">举报纠纷</h3>
+            <h3 class="text-xl font-bold mb-3">举报纠纷（<span id="disputesTotalCount">0</span>）</h3>
             <div id="disputesReportsList" class="space-y-3"></div>
+            <div id="disputesPagination" class="pagination" role="navigation" aria-label="举报纠纷翻页"></div>
           </div>
 
           <div class="mb-8">
-            <h3 class="text-xl font-bold mb-3">订单纠纷</h3>
+            <h3 class="text-xl font-bold mb-3"><span>订单纠纷</span>与取消（<span id="disputesOrderCount">0</span>）</h3>
             <div id="disputesOrdersList" class="space-y-3"></div>
+            <div id="disputesOrderPagination" class="pagination" role="navigation" aria-label="订单纠纷翻页"></div>
           </div>
 
           <div>
-            <h3 class="text-xl font-bold mb-3">退款流水</h3>
+            <h3 class="text-xl font-bold mb-3">退款流水（<span id="disputesRefundCount">0</span>）</h3>
             <div id="disputesRefundsList" class="space-y-3"></div>
-          </div>
-
-          <div class="pagination-wrap">
-            <div class="text-sm text-gray-600">举报总数 <span id="disputesTotalCount">0</span></div>
-            <div id="disputesPagination" class="pagination"></div>
+            <div id="disputesRefundPagination" class="pagination" role="navigation" aria-label="退款流水翻页"></div>
           </div>
         </section>
 
@@ -947,7 +951,7 @@
           </div>
 
           <div class="card overflow-x-auto">
-            <table class="min-w-full text-sm">
+            <table class="admin-stackable min-w-full text-sm">
               <thead class="bg-gray-50 text-gray-500 uppercase text-xs">
                 <tr>
                   <th class="th">时间</th>
@@ -981,8 +985,8 @@
 
           <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 gap-4 mb-6">
             <div class="card"><p class="label">置顶中商品</p><p id="bizPinnedItems" class="metric-sm">-</p></div>
-            <div class="card"><p class="label">置顶收入</p><p id="bizPinRevenue" class="metric-sm">-</p></div>
-            <div class="card"><p class="label">会员收入</p><p id="bizMembershipRevenue" class="metric-sm">-</p></div>
+            <div class="card"><p class="label">置顶收入</p><p id="bizPinRevenue" class="metric-sm">-</p><p id="bizSandboxPinRevenue" class="text-xs text-slate-600"></p><p id="bizUnverifiedEnvironmentAmount" class="text-xs text-amber-800"></p></div>
+            <div class="card"><p class="label">会员收入</p><p id="bizMembershipRevenue" class="metric-sm">-</p><p id="bizSandboxMembershipRevenue" class="text-xs text-slate-600"></p></div>
             <div class="card"><p class="label">活跃会员</p><p id="bizActiveMembers" class="metric-sm">-</p></div>
             <div class="card"><p class="label">待处理支付</p><p id="bizPendingOrders" class="metric-sm">-</p></div>
             <div class="card"><p class="label">反馈奖励记录</p><p id="bizRewardsCount" class="metric-sm">-</p></div>
@@ -1011,6 +1015,7 @@
                   <option value="UNDATED">收款日期待核对</option>
                   <option value="PENDING">待处理</option>
                   <option value="PAID">已付款</option>
+                  <option value="REFUNDED">已退款</option>
                   <option value="FAILED">失败</option>
                   <option value="CANCELED">已取消</option>
                 </select>
@@ -1034,6 +1039,7 @@
                   <option value="">全部状态</option>
                   <option value="UNDATED">收款日期待核对</option>
                   <option value="PAID">已付款</option>
+                  <option value="REFUNDED">已退款</option>
                   <option value="PENDING">待处理</option>
                 </select>
                 <button onclick="loadMemberships(1)" class="btn-red">筛选</button>
@@ -1044,7 +1050,7 @@
                 <div id="membershipsPagination" class="pagination"></div>
               </div>
               <div class="mt-4">
-                <button onclick="openGrantMembershipPrompt()" class="btn-gray mr-2">赠送会员（不收款）</button>
+                <button id="grantMembership" onclick="openGrantMembershipPrompt()" class="btn-gray mr-2" disabled hidden>赠送会员（不收款）</button>
                 <button onclick="openGrantRewardPrompt()" class="btn-red">发放奖励</button>
               </div>
             </div>
@@ -1156,7 +1162,7 @@
             <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
               <label class="flex items-center justify-between p-3 border rounded">
                 <span>开启多商品发布</span>
-                <input id="flagBatchPublishEnabled" type="checkbox" />
+                <input id="flagBatchPublishEnabled" type="checkbox" disabled />
               </label>
               <label class="flex items-center justify-between p-3 border rounded">
                 <span>付费置顶状态（只读）</span>
@@ -1207,23 +1213,23 @@
   </div>
 
   <div id="detailDrawerMask" class="hidden fixed inset-0 bg-black/20 z-40" onclick="closeDetailDrawer()"></div>
-  <aside id="detailDrawer" class="hidden fixed top-0 right-0 h-full w-full md:w-[520px] bg-white shadow-2xl z-50 overflow-y-auto">
+  <aside id="detailDrawer" role="dialog" aria-modal="true" aria-labelledby="detailDrawerTitle" class="hidden fixed top-0 right-0 h-full w-full md:w-[520px] bg-white shadow-2xl z-50 overflow-y-auto">
     <div class="sticky top-0 bg-white border-b px-4 py-3 flex justify-between items-center">
       <h3 id="detailDrawerTitle" class="text-lg font-bold">详情</h3>
-      <button type="button" aria-label="关闭详情" onclick="closeDetailDrawer()" class="text-gray-600 hover:text-black"><i class="fas fa-times text-xl"></i></button>
+      <button type="button" id="detailDrawerClose" aria-label="关闭详情" onclick="closeDetailDrawer()" class="text-gray-600 hover:text-black">关闭</button>
     </div>
     <div id="detailDrawerBody" class="p-4 space-y-3 text-sm"></div>
   </aside>
 
-  <script src="app.js?v=20261128-current-admin"></script>
-  <script src="support-chat.js?v=20261128-current-admin"></script>
-  <script src="service-commerce.js?v=20261118-consignment-review"></script>
-  <script src="service-quote-assist.js?v=20261118-warehouse-quote"></script>
-  <script src="service-dispatch.js?v=20261119-warehouse-quote"></script>
-  <script src="service-operations.js?v=20261122-dispatch"></script>
-  <script src="service-field.js?v=20261114-pricing"></script>
-  <script src="service-warehouse.js?v=20261107"></script>
-  <script src="service-resources.js?v=20261106-runtime-sync"></script>
+  <script src="app.js?v=93a0de1f6f6e"></script>
+  <script src="support-chat.js?v=bf8933905304"></script>
+  <script src="service-commerce.js?v=53ddfc7da16e"></script>
+  <script src="service-quote-assist.js?v=ada8fe7475cd"></script>
+  <script src="service-dispatch.js?v=9e11bbd901e0"></script>
+  <script src="service-operations.js?v=98fd65d37d0d"></script>
+  <script src="service-field.js?v=73036d3284c3"></script>
+  <script src="service-warehouse.js?v=d20c4944cbb7"></script>
+  <script src="service-resources.js?v=baa19817e6d3"></script>
 </body>
 </html>
 
@@ -1233,6 +1239,65 @@
   .ledger-table .td, .ledger-table .th { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
   .ledger-table th:nth-child(7) { width: 24%; }
   .ledger-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #adminNavToggle { display: none; }
+  #adminActionModal:not(.hidden) { display: flex; }
+  #adminModalPanel, #detailDrawer, #mainContent main { min-width: 0; overflow-wrap: anywhere; }
+  #adminModalPanel > :nth-child(2) { min-height: 0; overscroll-behavior: contain; }
+  #adminModalPanel > :last-child { flex-shrink: 0; }
+  #detailDrawerClose { flex: none; min-height: 44px; padding: 0 .5rem; }
+  #detailDrawer > :first-child { z-index: 1; }
+  #detailDrawer pre, #adminModalPanel pre, #mainContent pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#adminModalPanel,#detailDrawer,#mainContent) :focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+  @media (max-width: 1023px) {
+    #mainContent > .flex { display: block; }
+    #adminNavToggle {
+      display: flex; position: sticky; top: 0; z-index: 30; align-items: center; gap: .65rem;
+      width: 100%; min-height: 48px; padding: .6rem 1rem; background: white;
+      text-align: left; font-weight: 600; border-bottom: 1px solid #e2e8f0;
+    }
+    #adminNavToggle::before { content: '☰'; font-size: 1.25rem; }
+    #adminNavToggle[aria-expanded="true"]::before { content: '×'; }
+    #adminNavCurrent { margin-left: auto; color: #b91c1c; font-size: .875rem; }
+    #adminNavigation { position: static; width: 100%; height: auto; max-height: 65vh; max-height: 65dvh; }
+    #adminNavigation:not(.is-open) { display: none; }
+    #mainContent main { width: 100%; padding: .875rem; }
+    #mainContent .section, #supportMessages, #adminNavigation .menu-item { scroll-margin-top: 54px; }
+    #mainContent :is(.section-header, .card, .section) > .flex,
+    #detailDrawerBody .flex, #adminModalBody .flex { flex-wrap: wrap; }
+    #mainContent :is(.grid, .flex) > *, #adminModalPanel .grid > *, #detailDrawerBody .grid > * { min-width: 0; }
+    #mainContent :is(.action-btn,.btn-gray,.btn-red,.btn-dark,.page-btn),
+    #adminModalPanel button, #detailDrawer button { min-height: 42px; white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+    :is(#mainContent, #detailDrawer, #adminModalPanel) :is(select,textarea,input) { max-width: 100%; min-width: 0; }
+    #mainContent .admin-stackable, .admin-stackable tbody { display: block; width: 100%; min-width: 0; }
+    .admin-stackable thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    #adminUsersTable thead { position: static; display: block; width: auto; height: auto; clip-path: none; }
+    #adminUsersTable th:not(:first-child) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    #adminUsersTable th:first-child::after { content: ' 全选本页用户'; }
+    .admin-stackable tbody tr { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .65rem; padding: 1rem 0; }
+    #mainContent .admin-stackable td { display: block; padding: 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+    .admin-stackable td::before { display: block; content: attr(data-label); color: #475569; font-size: .78rem; margin-bottom: .12rem; }
+    .admin-stackable td[colspan], #usersList td:is(:nth-child(5),:last-child),
+    #transactionsList td:nth-child(7), #logsList td:last-child { grid-column: 1 / -1; }
+    #adminModalPanel { max-height: 94vh; max-height: 94dvh; max-width: 100%; }
+    #adminModalPanel > :first-child { overflow-y: auto; max-height: 28dvh; flex-shrink: 0; }
+    #adminModalPanel > div { padding: .875rem; }
+    #adminModalTitle { font-size: 1.2rem; }
+    #detailDrawer { max-height: 100dvh; }
+    #mainContent dialog { max-width: 96vw; max-height: 94dvh; overflow-y: auto; }
+  }
+  @media (max-width: 600px) {
+    body > nav > div > div { height: auto; flex-wrap: wrap; gap: .4rem; padding: .65rem 0; }
+    body > nav h1 { font-size: 1.05rem; }
+    #adminName { max-width: 32vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #adminLoginForm { max-height: 95dvh; overflow-y: auto; padding: 1.25rem; }
+    #mainContent .card { padding: .75rem; }
+    #mainContent .title { font-size: 1.4rem; }
+    #mainContent :is(input,textarea,select), #adminModalPanel :is(input,textarea,select) { font-size: 1rem; }
+    #mainContent .section .flex.gap-2 { flex-wrap: wrap; }
+    #supportThreads { max-height: 12rem; overflow-y: auto; }
+    #adminModalPanel > :last-child { padding-bottom: max(.875rem, env(safe-area-inset-bottom)); }
+    #adminModalPanel > :last-child button { flex: 1 1 7rem; }
+  }
 
   .menu-item {
     display: block;

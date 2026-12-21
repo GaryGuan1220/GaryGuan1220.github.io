@@ -18,7 +18,8 @@ window.ServiceCommerceAdmin = (() => {
   function revoke(){for(const u of urls)URL.revokeObjectURL(u);urls.clear();viewed.clear();}
   let mandateTimer, taskTimer, taskSequence=0, taskCursor=null;
   function clear(){clearTimeout(mandateTimer);window.removeEventListener?.('focus',refreshMandate);clearInterval(taskTimer);taskSequence++;taskCursor=null;epoch++;active=false;for(const c of controllers)c.abort();controllers.clear();revoke();busy=false;pending=null;detail=null;selected=null;selectedSale=null;nextCursor=null;listCursor=null;const d=$('scDialog');if(d?.open)d.close();$('scTasks')?.replaceChildren();if($('scList'))$('scList').replaceChildren();if($('scDetail'))$('scDetail').replaceChildren();if($('scPhotoPreview'))$('scPhotoPreview').replaceChildren();if($('scStatus'))$('scStatus').textContent='';if(d)d.replaceChildren();}
-  function status(message,error=false){const e=$('scStatus');e.textContent=message;e.className=error?'sc-error':'sc-muted';}
+  let statusRevision=0;
+  function status(message,error=false){const e=$('scStatus');e.textContent=message;e.className=error?'sc-error':'sc-muted';return ++statusRevision;}
   async function request(path,{body,method,raw=false,type}={}){
     const g=epoch,t=authToken,c=new AbortController();if(!isCurrent(g,t))throw new Error('当前管理会话已变化。');controllers.add(c);const timer=setTimeout(()=>c.abort(),25000);
     try{
@@ -77,13 +78,15 @@ window.ServiceCommerceAdmin = (() => {
   const inventoryRow=i=>`<button type="button" class="sc-row" data-sc-open="${esc(i.id)}" ${$('scSearch')?.elements?.queue?.value==='SALE_MONEY_REVIEW'?'data-tab="funds"':''} aria-pressed="${i.id===selected}"><strong>${esc(i.name)}</strong><p>${esc(label(i.kind))} · ${esc(i.remainingQuantity)}件 · ${esc(label(i.status))}</p><span class="sc-muted">货主 #${esc(i.ownerId)} · ${esc(i.warehouse||'尚未登记仓库')}</span><div>${[i.pendingReturn?'待取回':null,i.pendingListing?'待审核':null,i.pendingPayout?'回款待办':null,i.hasIssue?'问题待处理':null,i.followUpDue?'寄卖跟进已到时间':null].filter(Boolean).map(x=>`<span class="sc-badge">${x}</span>`).join('')}</div>${i.nextFollowUpAt?message('下次跟进 '+time(i.nextFollowUpAt)):''}</button>`;
   async function open(){clear();active=true;window.addEventListener?.('focus',refreshMandate);renderShell();await loadList();}
   async function loadList(cursor){
-    const g=epoch,t=authToken,seq=++listSeq;status('正在读取库存…');
+    const g=epoch,t=authToken,seq=++listSeq,revision=status('正在读取库存…');
     try{const q=new URLSearchParams();for(const[k,v]of new FormData($('scSearch')))if(v)q.set(k,v);if(cursor)q.set('cursor',cursor);
       const d=await request('/service-commerce/admin/inventory?'+q);if(!isCurrent(g,t)||seq!==listSeq)return;
       $('scFlags').textContent=`入库操作${d.inventoryEnabled?'已开放':'未开放'}；账单与寄卖操作${d.commerceEnabled?'已开放':'未开放'}；资金核账${d.manualReconciliationEnabled?'已开放（人工核对）':'未开放'}。本页登记事实与流水，不执行银行转账，不代替货主或买家确认。`;
       $('scList').innerHTML=d.items.map(inventoryRow).join('')||message('没有符合条件的库存。');
-      listCursor=cursor;nextCursor=d.nextCursor;$('scPages').innerHTML=button('first','回到首批')+(nextCursor?button('next','下一批'): '');status(`已载入 ${d.items.length} 件库存${nextCursor?'，后面还有记录':''}。`);
-    }catch(e){if(isCurrent(g,t)&&seq===listSeq)status(e.message,true);}
+      listCursor=cursor;nextCursor=d.nextCursor;$('scPages').innerHTML=button('first','回到首批')+(nextCursor?button('next','下一批'): '');
+      // Refresh the rows, but preserve any newer instruction in the shared status area.
+      if(revision===statusRevision)return status(`已载入 ${d.items.length} 件库存${nextCursor?'，后面还有记录':''}。`);
+    }catch(e){if(isCurrent(g,t)&&seq===listSeq&&revision===statusRevision)status(e.message,true);}
   }
   async function openDetail(id,initialTab='overview',saleId=null){if(pending||busy)return status('请先核对当前未确认操作，再切换库存。',true);selected=id;selectedSale=saleId;for(const row of $('scList').querySelectorAll('[data-sc-open]'))row.setAttribute('aria-pressed',String(row.dataset.scOpen===id));tab=initialTab;await reloadDetail();}
   async function reloadDetail(){
@@ -483,9 +486,10 @@ window.ServiceCommerceAdmin = (() => {
       else notice='服务器已确认操作完成。';
     }
     catch(e){if(!isCurrent(g,t))return;const definite=e.status&&e.status<500&&e.status!==408;if(definite){pending=null;rejected=true;notice=e.message+' 请核对最新记录后修改原表单。';$('scConfirm')?.remove();if($('scForm'))$('scForm').hidden=false;}else{$('scDialog').close();}}
-    finally{if(isCurrent(g,t)){busy=false;renderPending();await reloadDetail();if(isCurrent(g,t))await loadList(listCursor);if(!isCurrent(g,t))return;
+    finally{if(isCurrent(g,t)){busy=false;renderPending();await reloadDetail();if(!isCurrent(g,t))return;const revision=await loadList(listCursor);if(!isCurrent(g,t))return;
       if(!notice)notice=pending?'结果尚未确认，请重试原操作或刷新核对。':'服务器已确认原操作成功。';
-      status(notice,rejected||!!pending||p.scope==='expiryEmail'&&detail?.expiryEmail?.emailState==='UNCONFIRMED');if(rejected&&$('scFormError'))$('scFormError').textContent=notice;for(const b of $('scDialog').querySelectorAll('button'))b.disabled=false;}}
+      if(revision===statusRevision)status(notice,rejected||!!pending||p.scope==='expiryEmail'&&detail?.expiryEmail?.emailState==='UNCONFIRMED');
+      if(rejected&&$('scFormError'))$('scFormError').textContent=notice;for(const b of $('scDialog').querySelectorAll('button'))b.disabled=false;}}
   }
   async function handle(e){
     const x=e.target.closest('[data-sc-action],[data-sc-open],[data-sc-tab]');if(!x||!$('serviceCommerceSection').contains(x)||x.disabled)return;
