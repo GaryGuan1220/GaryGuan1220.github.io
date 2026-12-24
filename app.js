@@ -1601,6 +1601,12 @@ async function openSectionWithPreset(sectionName, presetKey) {
     case 'orders:pendingDispute':
       setInputValue('orderHasDispute', 'open');
       break;
+    case 'logs:campaigns':
+      setInputValue('logTargetType', 'LaunchCampaign');
+      break;
+    case 'logs:activityCopy':
+      setInputValue('logTargetType', 'LaunchCopy');
+      break;
     case 'commercialization:undated':
       setInputValue('pinOrderStatus','UNDATED');
       setInputValue('membershipStatus','UNDATED');
@@ -1775,12 +1781,13 @@ async function apiRequest(endpoint, options = {}, expectBlob = false) {
 
   if (!response.ok) {
     let errorMessage = `请求失败 (${response.status})`;
-    let errorCode;
+    let errorCode, copyField;
 
     try {
       const payload = await response.json();
       if (payload?.error) errorMessage = payload.error;
       errorCode = payload?.code;
+      if (errorCode === 'INVALID_ACTIVITY_COPY') copyField = {section:payload.section,locale:payload.locale};
 
     } catch (_) {
       // ignore json parse error
@@ -1789,6 +1796,7 @@ async function apiRequest(endpoint, options = {}, expectBlob = false) {
     const error = new Error(errorMessage);
     error.status = response.status;
     error.code = errorCode;
+    if (copyField) error.copyField = copyField;
     throw error;
   }
 
@@ -2062,6 +2070,11 @@ async function openAdminDialog(config = {}) {
         values[field.name || `field_${index}`] = value;
       }
 
+      const validationError = config.validate?.(values);
+      if (validationError) {
+        showAdminDialogError(validationError);
+        return;
+      }
       closeAdminDialog({ confirmed: true, values });
     };
 
@@ -2380,6 +2393,8 @@ function getAdminRootUrl() {
 }
 
 function clearAdminSession() {
+  window.ActivityCopyAdmin?.clear();
+  clearLaunchCampaigns();
   toggleAdminNavigation(false);
   window.SupportChatAdmin?.stopUnread();
   window.SupportChatAdmin?.clear(true);
@@ -2520,6 +2535,8 @@ window.matchMedia?.('(max-width: 1023px)').addEventListener?.('change', () => to
 
 async function showSection(sectionName) {
   if (window.ServiceOperationsAdmin?.hasPending()) { alert('配送整屋模块还有待确认操作，请先核对原结果。'); return; }
+  if (state.currentSection === 'activityCopy' && window.ActivityCopyAdmin?.canLeave() === false) return;
+  window.ActivityCopyAdmin?.clear();
   if (sectionName !== 'supportChat') window.SupportChatAdmin?.clear();
   if (sectionName !== 'serviceWarehouse') window.ServiceWarehouseAdmin?.clear();
   if (sectionName !== 'serviceResources') window.ServiceResourcesAdmin?.clear();
@@ -2530,6 +2547,7 @@ async function showSection(sectionName) {
   if (sectionName !== 'deletionReview') clearDeletionReview();
   if (sectionName !== 'listingReview') clearListingReview();
   if (sectionName !== 'orders') clearOrderListRefresh();
+  if (sectionName !== 'commercialization') clearLaunchCampaigns();
   state.currentSection = sectionName;
   watchDispatchChanges(sectionName);
   closeDetailDrawer();
@@ -2624,6 +2642,9 @@ async function showSection(sectionName) {
       break;
     case 'commercialization':
       await loadCommercializationSection();
+      break;
+    case 'activityCopy':
+      await window.ActivityCopyAdmin?.open();
       break;
     case 'withdrawals':
       await loadWithdrawalsSection();
@@ -6625,13 +6646,15 @@ async function loadLogs(page = 1) {
       'logsList',
       data.logs
         .map((log) => {
-          const detailText = log.details ? renderLogDetailsSummary(log.details) : '<span class="text-gray-400">-</span>';
+          const campaign = log.targetType === 'LaunchCopy' ? window.ActivityCopyAdmin?.logEntry(log)
+            : log.targetType === 'LaunchCampaign' ? campaignLogEntry(log) : null;
+          const detailText = campaign ? escapeHtml(campaign.summary) : log.details ? renderLogDetailsSummary(log.details) : '<span class="text-gray-400">-</span>';
           return `
             <tr>
               <td class="td">${formatDateTime(log.createdAt)}</td>
               <td class="td">${escapeHtml(log.admin?.nickname || '-')}<br /><span class="text-xs text-gray-500">${escapeHtml(maskEmail(log.admin?.email || '-'))}</span></td>
-              <td class="td">${escapeHtml(log.action)}</td>
-              <td class="td">${escapeHtml(log.targetType || '-')} ${log.targetId ? `#${log.targetId}` : ''}</td>
+              <td class="td">${escapeHtml(campaign?.action || log.action)}</td>
+              <td class="td">${escapeHtml(campaign?.title || log.targetType || '-')} ${log.targetId ? `#${log.targetId}` : ''}</td>
               <td class="td text-xs break-all">${detailText}</td>
             </tr>
           `;
@@ -6645,10 +6668,189 @@ async function loadLogs(page = 1) {
   }
 }
 
+const launchCampaignPath = '/admin/commercialization/launch-campaigns';
+const campaignTypes = {
+  posting: { title: '发布奖励', unit: '已占卖家名额', usage: 'launchPostingUsage',
+    rule: '每人前 5 件依次奖励 A$1 至 A$5。连续上架满 5 天或提前付费成交，零元赠品除外。' },
+  seller: { title: '卖家成交奖励', unit: '已计入成交', usage: 'launchSellerUsage',
+    rule: '同一卖家本轮每完成 2 笔符合条件的付费交易，奖励 A$2 到余额。' },
+  buyer: { title: '买家返券', unit: '已发商品券', usage: 'launchBuyerUsage',
+    rule: '未用券的付费成交有验货照，任一方在 7 天内评价，返 A$2 商品券。每人每轮最多 3 张。' },
+};
+const campaignStatusLabels = { DRAFT:'未开启', SCHEDULED:'待开始', ACTIVE:'进行中', PAUSED:'已暂停', ENDED:'已结束' };
+const campaignActions = {
+  START:'定时开启', START_NOW:'立即开启', SAVE:'修改时间', PAUSE:'暂停', RESUME:'恢复', END:'结束', NEW_ROUND:'新建下一轮',
+};
+let launchCampaignView = null;
+
+function campaignLogEntry(log) {
+  const {kind, before, after} = log.details || {};
+  const action = log.action?.replace(/^LAUNCH_CAMPAIGN_/, '');
+  if (!campaignTypes[kind]?.title || !before || !after || !campaignActions[action]) return null;
+  const when = c => [c.startsLocal,c.endsLocal].join(' 至 ').replaceAll('T',' ');
+  const stateText = c => '第 ' + c.round + ' 轮 ' + campaignStatusLabels[c.status];
+  const timing = action === 'SAVE' ? when(before) + ' → ' + when(after) : when(after);
+  return { title: campaignTypes[kind].title, action: campaignActions[action],
+    summary: stateText(before) + ' → ' + stateText(after) + ' · 计划时间（阿德莱德）' + timing };
+}
+
+function clearLaunchCampaigns() {
+  if (launchCampaignView?.timer) clearTimeout(launchCampaignView.timer);
+  launchCampaignView = null;
+  const refresh = document.getElementById('launchCampaignRefresh');
+  if (refresh) refresh.disabled = false;
+  setHtml('launchCampaignCards', '');
+  setText('launchCampaignUpdated', '');
+  setText('launchWithdrawalUsage', '—');
+}
+
+function campaignViewCurrent(view) {
+  return !!view && launchCampaignView === view && view.section === state.currentSection &&
+    view.token === authToken && view.generation === adminResponseGeneration && view.adminId === adminUser?.id;
+}
+
+function availableCampaignActions(c, now) {
+  switch (c.status) {
+    case 'DRAFT':
+      if (Date.parse(c.endsAt) <= now) return ['SAVE'];
+      return Date.parse(c.startsAt) > now ? ['START','SAVE','START_NOW'] : ['START_NOW','SAVE'];
+    case 'SCHEDULED': return ['START_NOW','SAVE','PAUSE','END'];
+    case 'ACTIVE': return ['PAUSE','SAVE','END'];
+    case 'PAUSED': return ['RESUME','SAVE','END'];
+    case 'ENDED': return ['NEW_ROUND'];
+    default: return [];
+  }
+}
+
+function renderCampaignCard(kind, data) {
+  const c = data.campaigns[kind], quota = data[kind], type = campaignTypes[kind];
+  const actions = availableCampaignActions(c, Date.parse(data.serverTime));
+  const button = (action, i) => {
+    const style = action === 'END' ? 'campaign-end' : i === 0 ? 'btn-dark' : 'campaign-edit';
+    return `<button type="button" class="${style}" data-action="${action}"
+      onclick="editLaunchCampaign('${kind}', '${action}')">${campaignActions[action]}</button>`;
+  };
+  const date = value => escapeHtml(value.replace('T',' '));
+  const expiredDraft = c.status === 'DRAFT' && actions.length === 1;
+  const full = quota.used >= quota.limit ? '（已满）' : '';
+  return `<article class="campaign-card" data-kind="${kind}" data-status="${escapeHtml(c.status)}" aria-label="${type.title}">
+    <div class="campaign-heading"><h4>${type.title}<small>第 ${Number(c.round)} 轮</small></h4>
+      <span class="campaign-status">${campaignStatusLabels[c.status]}</span></div>
+    <p class="campaign-rule">${type.rule}</p>
+    <div class="campaign-quota"><div class="campaign-row"><span>${type.unit}</span>
+      <strong id="${type.usage}">${Number(quota.used)} / ${Number(quota.limit)}${full}</strong></div>
+      <progress value="${Number(quota.used)}" max="${Number(quota.limit)}" aria-label="${type.unit}"></progress>
+    </div>
+    <div class="campaign-dates">
+      <div class="campaign-row"><span>计划开始</span><time>${date(c.startsLocal)}</time></div>
+      <div class="campaign-row"><span>计划截止</span><time>${date(c.endsLocal)}</time></div>
+      ${c.endedAt && c.endedAt !== c.endsAt ? `<div class="campaign-row"><span>实际结束</span><time>${escapeHtml(formatDateTime(c.endedAt,'Australia/Adelaide'))}</time></div>` : ''}
+    </div>
+    ${expiredDraft ? '<p class="campaign-warning">原截止时间已过，请先修改时间。</p>' : ''}
+    <div class="campaign-actions">${actions.map(button).join('')}</div>
+  </article>`;
+}
+
+async function loadLaunchCampaigns(overview) {
+  if (launchCampaignView?.busy) return;
+  clearLaunchCampaigns();
+  const view = launchCampaignView = { section:state.currentSection, token:authToken, adminId:adminUser?.id,
+    generation:adminResponseGeneration, busy:false };
+  setText('launchCampaignCards','正在读取优惠活动…');
+  try {
+    const initial = await overview;
+    if (!campaignViewCurrent(view)) return;
+    const data = initial?.campaigns ? initial : await apiRequest(launchCampaignPath);
+    if (!campaignViewCurrent(view)) return;
+    const now = Date.parse(data.serverTime);
+    const kinds = Object.keys(campaignTypes);
+    if (!Number.isFinite(now) || kinds.some(kind => !Number.isInteger(data.campaigns?.[kind]?.revision) ||
+        !campaignStatusLabels[data.campaigns[kind].status] || !data[kind]?.limit)) throw new Error('无法核实活动状态');
+    const html = kinds.map(kind => renderCampaignCard(kind, data)).join('');
+    view.data = data;
+    setHtml('launchCampaignCards',html);
+    setText('launchCampaignUpdated','更新于 ' + formatDateTime(data.serverTime,'Australia/Adelaide'));
+    if (data.withdrawal) setText('launchWithdrawalUsage', data.withdrawal.used + ' / ' + data.withdrawal.limit);
+    const boundaries = kinds.flatMap(kind => {
+      const c = data.campaigns[kind];
+      return c.status === 'ENDED' ? [] : [Date.parse(c.startsAt), Date.parse(c.endsAt)];
+    }).filter(time => time > now);
+    if (boundaries.length) {
+      view.timer = setTimeout(() => {
+        if (!campaignViewCurrent(view)) return;
+        if (view.busy) view.refreshPending = true;
+        else loadLaunchCampaigns();
+      }, Math.min(2147483000, Math.min(...boundaries) - now + 200));
+    }
+  } catch (error) {
+    if (campaignViewCurrent(view)) setText('launchCampaignCards', '活动状态加载失败，请点「刷新活动」重试。');
+  }
+}
+
+function campaignDialog(kind, action, c) {
+  const title = campaignTypes[kind].title;
+  const timing = c.startsLocal.replace('T',' ') + ' 至 ' + c.endsLocal.replace('T',' ');
+  const explanation = {
+    START: '到设定时间自动开启。若确认时开始时间已过，将从确认时起计入。',
+    START_NOW: '确认后立即计入新资格，原计划开始时间将更新为现在。不会补算之前的发布或成交。',
+    SAVE: c.status === 'DRAFT' ? '保存后仍未开启，请再选择立即开启或定时开启。'
+      : c.status === 'PAUSED' ? '保存后仍保持暂停，恢复后按新时间执行。'
+      : '保存后立即按新时间执行。开始时间改到未来会停止新参与，到时自动开启。不会追溯补算。',
+    PAUSE: '暂停后不再计入新资格，已有资格和已用名额保留。到截止时间仍会自动结束。',
+    RESUME: '沿用本轮名额和截止时间。若开始时间还没到，将按计划开启。暂停期间的发布或成交不补算。',
+    END: '立即结束本轮，结束后无法恢复。已有资格继续按规则结算，已发的券仍按原有效期使用。',
+    NEW_ROUND: '新一轮名额、每人上限和成交计数重新计算。默认预填 30 天，创建后可修改时间，需另行开启。',
+  };
+  return {
+    title: title + ' · ' + campaignActions[action],
+    subtitle: '第 ' + c.round + ' 轮 · 阿德莱德时间',
+    presentation: 'modal',
+    confirmText: action === 'SAVE' ? '保存时间' : '确认' + campaignActions[action],
+    confirmVariant: action === 'END' ? 'danger' : 'dark',
+    bodyHtml: `<p class="text-sm text-slate-700">${escapeHtml(explanation[action])}</p>` +
+      (action === 'NEW_ROUND' || action === 'SAVE' ? '' : `<p class="mt-3 text-sm text-slate-600">原计划 ${escapeHtml(timing)}</p>`),
+    fields: action === 'SAVE' ? [
+      {type:'datetime-local', name:'startsLocal', label:'开始时间', value:c.startsLocal, required:true},
+      {type:'datetime-local', name:'endsLocal', label:'截止时间', value:c.endsLocal, required:true,
+        helperText:'截止时刻起停止计入。若要包含一整天，请填次日 00:00。'},
+    ] : [],
+    validate: action === 'SAVE' ? values => values.endsLocal <= values.startsLocal ? '截止时间必须晚于开始时间。' : '' : undefined,
+  };
+}
+
+async function editLaunchCampaign(kind, action) {
+  const view = launchCampaignView;
+  if (!campaignViewCurrent(view) || !view.data || view.busy || state.currentSection !== 'commercialization') return;
+  const c = view.data.campaigns[kind];
+  if (!c || !availableCampaignActions(c, Date.parse(view.data.serverTime)).includes(action)) return;
+  view.busy = true;
+  let submitted = false;
+  try {
+    const result = await openAdminDialog(campaignDialog(kind, action, c));
+    if (!campaignViewCurrent(view) || !result.confirmed) return;
+    submitted = true;
+    document.querySelectorAll('#launchCampaignCards button,#launchCampaignRefresh').forEach(button => {button.disabled = true;});
+    const updated = await apiRequest(launchCampaignPath + '/' + kind, {
+      method:'POST', body:JSON.stringify({action, revision:c.revision, ...(action === 'SAVE' ? result.values : {})}),
+    });
+    if (!campaignViewCurrent(view)) return;
+    showSuccess(campaignTypes[kind].title + '已更新 · ' + campaignStatusLabels[updated.status]);
+  } catch (error) {
+    if (campaignViewCurrent(view)) showError(error.status && error.status < 500 ? error.message : '未能确认操作结果，请核对最新活动状态。');
+  } finally {
+    if (campaignViewCurrent(view)) {
+      view.busy = false;
+      document.querySelectorAll('#launchCampaignCards button,#launchCampaignRefresh').forEach(button => {button.disabled = false;});
+      if (submitted || view.refreshPending) await loadLaunchCampaigns();
+    }
+  }
+}
+
 async function loadCommercializationSection() {
   await loadFeatureFlags();
+  if (state.currentSection !== 'commercialization') return;
   await Promise.all([
-    loadCommercializationOverview(),
+    loadLaunchCampaigns(loadCommercializationOverview()),
     loadPinOrders(1),
     loadMemberships(1),
     loadRewardRecords(1),
@@ -6670,7 +6872,7 @@ function paymentEnvironmentLabel(row) {
 
 async function loadCommercializationOverview() {
   const quotaFields = { buyer: 'launchBuyerUsage', seller: 'launchSellerUsage', withdrawal: 'launchWithdrawalUsage' };
-  for (const id of Object.values(quotaFields)) setText(id, '—');
+  if (!launchCampaignView) for (const id of Object.values(quotaFields)) setText(id, '—');
   try {
     const data = await apiRequest('/admin/commercialization/overview');
     setText('bizPinnedItems', data.pinnedItems || 0);
@@ -6680,10 +6882,11 @@ async function loadCommercializationOverview() {
     setText('bizActiveMembers', data.activeMembershipUsers || 0);
     setText('bizPendingOrders', data.pendingFeatureOrders || 0);
     setText('bizRewardsCount', data.rewardsCount || 0);
-    for (const [key, id] of Object.entries(quotaFields)) {
+    if (!launchCampaignView) for (const [key, id] of Object.entries(quotaFields)) {
       const quota = data.launchQuotas?.[key];
       setText(id, quota ? `${quota.used} / ${quota.limit}${quota.used >= quota.limit ? '（名额已用完）' : ''}` : '暂时无法核对');
     }
+    return data.launchQuotas;
   } catch (error) {
     showError(`加载商业化总览失败: ${error.message}`);
   }

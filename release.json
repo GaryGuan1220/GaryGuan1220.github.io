@@ -1,6 +1,6 @@
 {
-  "release": "2026-12-21-ReOwn-1.1-RC4",
-  "backendManifestSha256": "97fa93b6affce436037500aa9364b763d4f262c0ef71df9701bf504012380330",
-  "adminManifestSha256": "7122e173817ae66043797988fc94e956719c9b1d8fb09e73f85b4632aba2a0ef",
+  "release": "2026-12-24-ReOwn-Offers-Copy",
+  "backendManifestSha256": "be7b46b1453ddbc72fb991d242e701da083b1b4859dad18727789322cc9738d7",
+  "adminManifestSha256": "4d7d56a141878a3834defda01c59edd8c6f516522620c054983c540815449a04",
   "adminServiceCommerceSha256": "53ddfc7da16e87e5b3fa3e1703a48ad6203238464041c50f35ea806ca2efa5d3"
 }

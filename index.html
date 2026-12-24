@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="service-field.css?v=8cea3b5acd80">
   <link rel="stylesheet" href="service-resources.css?v=26031adebf56">
   <link rel="stylesheet" href="service-operations.css?v=47408009d273">
+  <link rel="stylesheet" href="activity-copy.css?v=da6e69358456">
 </head>
 <body class="bg-gray-50">
   <nav class="bg-white shadow-sm border-b">
@@ -76,6 +77,7 @@
           <a href="#" onclick="showSection('deletionReview')" class="menu-item"><i class="fas fa-user-shield mr-3"></i>注销核查</a>
           <a href="#" onclick="showSection('privacyMaintenance')" class="menu-item"><i class="fas fa-list-check mr-3"></i>资料维护</a>
           <a href="#" onclick="showSection('config')" class="menu-item"><i class="fas fa-sliders mr-3"></i>系统配置</a>
+          <a href="#" onclick="showSection('activityCopy')" class="menu-item"><i class="fas fa-pen-to-square mr-3"></i>文案管理</a>
           <a href="#" onclick="showSection('logs')" class="menu-item"><i class="fas fa-shield-alt mr-3"></i>操作日志</a>
           </details>
           <details class="nav-group mt-2"><summary class="px-5 py-2 cursor-pointer text-sm text-gray-600">历史记录与权益</summary>
@@ -973,6 +975,8 @@
           </div>
         </section>
 
+        <section id="activityCopySection" class="section hidden" aria-label="文案管理"></section>
+
         <section id="commercializationSection" class="section hidden">
           <div id="paymentsCommercializationBanner" class="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 mb-4">线上支付和付费权益购买暂未开放，历史记录只读。</div>
           <div class="section-header">
@@ -992,13 +996,21 @@
             <div class="card"><p class="label">反馈奖励记录</p><p id="bizRewardsCount" class="metric-sm">-</p></div>
           </div>
 
-          <div class="card mb-6">
-            <h3 class="font-semibold mb-2">前期活动名额</h3>
-            <dl class="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div><dt>已发买家券</dt><dd id="launchBuyerUsage">—</dd></div>
-              <div><dt>已计入卖家成交</dt><dd id="launchSellerUsage">—</dd></div>
-              <div><dt>已占用提现减免名额</dt><dd id="launchWithdrawalUsage">—</dd></div>
-            </dl>
+          <div class="card mb-6" id="launchCampaignPanel">
+            <div class="campaign-heading">
+              <h3 class="font-semibold">优惠活动</h3>
+              <div>
+                <button type="button" class="campaign-link" onclick="showSection('activityCopy')">编辑活动文案</button>
+                <button type="button" class="campaign-link" onclick="openSectionWithPreset('logs','campaigns')">操作记录</button>
+                <button type="button" id="launchCampaignRefresh" class="campaign-link" onclick="loadLaunchCampaigns()">刷新活动</button>
+              </div>
+            </div>
+            <p class="campaign-note">按阿德莱德时间自动开始和截止。暂停或改期只影响新参与，已取得资格的发布和成交仍按原规则结算。</p>
+            <div id="launchCampaignCards" aria-live="polite"></div>
+            <div class="campaign-footer">
+              <span>提现减免单独计算，已占用 <strong id="launchWithdrawalUsage">—</strong></span>
+              <span id="launchCampaignUpdated"></span>
+            </div>
           </div>
 
           <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
@@ -1221,7 +1233,8 @@
     <div id="detailDrawerBody" class="p-4 space-y-3 text-sm"></div>
   </aside>
 
-  <script src="app.js?v=93a0de1f6f6e"></script>
+  <script src="app.js?v=bd0710b2c283"></script>
+  <script src="activity-copy.js?v=d54edaa1ea58"></script>
   <script src="support-chat.js?v=bf8933905304"></script>
   <script src="service-commerce.js?v=53ddfc7da16e"></script>
   <script src="service-quote-assist.js?v=ada8fe7475cd"></script>
@@ -1235,6 +1248,33 @@
 
 <style>
   button:disabled { opacity: .5; cursor: not-allowed; }
+  #launchCampaignPanel { color: #1e293b; }
+  .campaign-heading, .campaign-footer, .campaign-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+  .campaign-heading h3 { font-size: 1.08rem; font-weight: 700; }
+  .campaign-note, .campaign-footer, .campaign-rule { font-size: .82rem; line-height: 1.65; color: #526176; }
+  .campaign-footer { margin-top: .85rem; }
+  #launchCampaignCards { margin-top: 1rem; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 272px),1fr)); gap: 1rem; }
+  .campaign-card { min-width: 0; border: 1px solid #dce3ec; border-radius: 14px; padding: 1rem; display: flex; flex-direction: column; gap: .8rem; }
+  .campaign-card h4 { font-weight: 700; font-size: 1rem; }
+  .campaign-card small { color: #64748b; font-weight: 400; font-size: .75rem; margin-left: .45rem; }
+  .campaign-card .campaign-rule { flex: 1; }
+  .campaign-status { padding: .22rem .6rem; background: #f1f5f9; color: #475569; font-size: .78rem; font-weight: 600; border-radius: 2rem; }
+  .campaign-card[data-status="ACTIVE"] .campaign-status { background: #dcfce7; color: #166534; }
+  .campaign-card[data-status="PAUSED"] .campaign-status, .campaign-warning { background: #fff7df; color: #92400e; }
+  .campaign-card[data-status="SCHEDULED"] .campaign-status { background: #e0f2fe; color: #075985; }
+  .campaign-dates { padding: .7rem .8rem; background: #f8fafc; border-radius: .7rem; font-size: .84rem; color: #475569; line-height: 1.85; }
+  .campaign-dates time, .campaign-quota strong { font-variant-numeric: tabular-nums; color: #0f172a; }
+  .campaign-quota { font-size: .84rem; color: #526176; }
+  .campaign-quota progress { display: block; width: 100%; height: 6px; margin-top: .5rem; border: 0; border-radius: 4px; overflow: hidden; accent-color: #0d9488; }
+  .campaign-quota progress::-webkit-progress-bar { background: #e9eef4; }
+  .campaign-quota progress::-webkit-progress-value { background: #0d9488; }
+  .campaign-actions { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+  .campaign-actions button, .campaign-link { font-weight: 600; font-size: .82rem; min-height: 40px; padding: .4rem .68rem; border-radius: .58rem; }
+  .campaign-actions .campaign-edit { color: #334155; border: 1px solid #cbd5e1; }
+  .campaign-actions .campaign-end { color: #be123c; margin-left: auto; border: 0; background: transparent; }
+  .campaign-link { color: #1d4ed8; border: 0; background: transparent; }
+  .campaign-actions button:not(.btn-dark):hover, .campaign-link:hover { background: #f1f5f9; }
+  .campaign-warning { padding: .5rem .75rem; font-size: .84rem; border-radius: .5rem; }
   .ledger-table { width: 100%; table-layout: fixed; min-width: 760px; }
   .ledger-table .td, .ledger-table .th { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
   .ledger-table th:nth-child(7) { width: 24%; }

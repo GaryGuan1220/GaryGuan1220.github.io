@@ -1,0 +1,78 @@
+#activityCopySection { color: #18243a; font-size: 14px; }
+#activityCopySection fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+#activityCopySection button { cursor: pointer; font: inherit; font-weight: 600; }
+#activityCopySection button:disabled { cursor: default; opacity: .48; }
+#activityCopySection button[hidden] { display: none; }
+#activityCopySection :is(h2,h3,h4,p) { margin: 0; }
+#activityCopySection .ac-row, .ac-actions, .ac-tabs, .ac-tools, .ac-tokens {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem;
+}
+#activityCopySection .ac-row { justify-content: space-between; }
+#activityCopySection .ac-head { gap: 1rem; margin-bottom: 1.3rem; }
+#activityCopySection .ac-head p, #activityCopySection .ac-sub, .ac-footnote, #acPreview .ac-preview-actions,
+#acSummary { color: #53637a; line-height: 1.65; font-size: 13px; }
+#activityCopySection .ac-head p { margin-top: .4rem; }
+#activityCopySection .ac-secondary, #activityCopySection .ac-link, #activityCopySection .ac-tools button {
+  padding: .55rem .82rem; background: transparent; border: 0; border-radius: .6rem; color: #1357b5;
+}
+#activityCopySection .ac-secondary { background: #fff; color: #374457; border: 1px solid #cbd5e1; }
+#activityCopySection .ac-tools { gap: .88rem; font-size: 12px; }
+#activityCopySection .ac-tools button { padding: .3rem 0; }
+#activityCopySection .ac-tools button:disabled { color: #64748b; }
+#activityCopySection .ac-tabs { border-bottom: 1px solid #dce3eb; gap: .35rem; }
+#activityCopySection .ac-tabs button { background: transparent; border: 0; border-bottom: 3px solid transparent; padding: .8rem; color: #526176; }
+#activityCopySection .ac-tabs button[aria-pressed=true] { color: #172338; border-color: #172338; }
+#activityCopySection .ac-tabs button:hover, #activityCopySection .ac-secondary:hover { background: #f1f5f9; }
+.ac-tabs .ac-changed::after { content: ''; display: inline-block; margin-left: .35rem; background: #d97706; width: 7px; height: 7px; border-radius: 100%; vertical-align: middle; }
+#activityCopySection .ac-sub { padding: 1rem 0; }
+#acPending { color: #08715c; }
+#acPending.ac-pending { color: #a45007; }
+#acEditors, #acPreviewText { display: grid; gap: 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#activityCopySection .ac-card {
+  min-width: 0; background: #fff; padding: 1.15rem; border: 1px solid #dce3eb; border-radius: 16px;
+  box-shadow: 0 3px 10px #23335206;
+}
+#activityCopySection .ac-card h3, #acPreviewText h3 { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: .55rem; }
+#activityCopySection .ac-card label { display: block; font-size: 13px; font-weight: 600; color: #35445b; }
+#activityCopySection .ac-lang { padding: .35rem .45rem; color: #174b97; background: #eaf2ff; border-radius: .45rem; font-size: 11px; letter-spacing: .04em; }
+#activityCopySection .ac-card[data-ac-locale=en] .ac-lang { color: #146355; background: #e2f6f0; }
+#activityCopySection .ac-card > label, #activityCopySection .ac-card > .ac-row:not(:first-child) { margin-top: 1rem; }
+#activityCopySection .ac-card small, .ac-insert { color: #64748b; font-size: 12px; font-variant-numeric: tabular-nums; }
+#activityCopySection .ac-card :is(textarea,input) {
+  display: block; width: 100%; min-width: 0; max-width: 100%; border: 1px solid #ced8e5; padding: .65rem .85rem;
+  border-radius: 10px; color: #172338; background: #fcfdff; font: inherit; line-height: 1.7; margin-top: .48rem;
+}
+#activityCopySection .ac-card textarea { resize: vertical; min-height: 9rem; overflow-wrap: anywhere; }
+.ac-insert { margin: .9rem 0 .5rem; }
+#activityCopySection .ac-token { color: #345378; background: #f2f6fb; border-radius: 8px; padding: .4rem .6rem; border: 1px solid #e1e9f3; font-weight: 500; font-size: 12px; }
+#activityCopySection .ac-token:hover { border-color: #6394d2; color: #174b97; }
+#activityCopySection .ac-footnote { margin: 1rem 0; }
+#acError:not(:empty), #acPublishError:not(:empty) { background: #fff1f2; color: #a31435; border-radius: .55rem; padding: .8rem 1rem; margin-bottom: 1rem; }
+#acPreview {
+  width: min(1020px, 94vw); max-height: 89vh; max-height: 89dvh; border: none; border-radius: 18px; padding: 0;
+  background: #fff; color: #172338; margin: auto; box-shadow: 0 30px 80px #17233835;
+}
+#acPreview::backdrop { background: #0f172a80; }
+#acPreview[open] { display: flex; flex-direction: column; }
+#acPreview .ac-preview-head, #acPreview .ac-preview-actions { padding: 1.1rem 1.35rem; }
+#acPreview h2 { font-size: 19px; font-weight: 700; }
+#acPreview #acSummary { margin-top: .35rem; overflow-wrap: anywhere; max-height: 12vh; overflow: auto; }
+#acPreviewText { overflow: auto; overscroll-behavior: contain; padding: 1.1rem; background: #f2f5f8; }
+#acPreviewText article { min-width: 0; background: #fff; border: 1px solid #dee5ec; border-radius: 14px; padding: 1rem; }
+#acPreviewText section { border-top: 1px solid #e2e8f0; margin-top: 1rem; padding-top: 1rem; }
+#acPreviewText :is(h4,p) { overflow-wrap: anywhere; white-space: pre-wrap; }
+#acPreviewText h4 { font-size: 15px; font-weight: 700; }
+#acPreviewText article p { line-height: 1.7; margin-top: .5rem; color: #3e4f65; }
+#activityCopySection #acPublishError:not(:empty) { margin: .6rem 1rem 0; }
+@media (max-width: 1050px) {
+  #acEditors, #acPreviewText { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 620px) {
+  #activityCopySection .ac-tabs { gap: .25rem; }
+  #activityCopySection .ac-tabs button { padding: .55rem .4rem; font-size: 13px; }
+  #activityCopySection .ac-card { padding: .85rem; }
+  #activityCopySection .ac-actions { width: 100%; justify-content: space-between; gap: .25rem; }
+  #activityCopySection .ac-actions button { padding-inline: .63rem; font-size: 13px; min-height: 42px; }
+  #activityCopySection .ac-card :is(textarea,input) { font-size: 16px; }
+  #acPreview .ac-preview-head, #acPreview .ac-preview-actions, #acPreviewText { padding: .8rem; }
+}
