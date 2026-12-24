@@ -1,6 +1,6 @@
 {
-  "release": "2026-12-24-ReOwn-Admin-Recovery",
-  "backendManifestSha256": "7f50a10fce8007c4421721076b3f0c340239122fee2258ce65ed7a4d13871db7",
-  "adminManifestSha256": "8e5eaeb16bec103cfcc8146918a88c9c86859c1a3842e1dd523856a4d7e0c4b3",
+  "release": "2026-12-24-ReOwn-Activity-Footer",
+  "backendManifestSha256": "91207b236bd486796ef5150e14ee93eb5b11c7cc4bc59f504c019e28df2d668e",
+  "adminManifestSha256": "445625eea44269182f49de98dec786b8d5e4df56cd359ebbc1c6026d75701495",
   "adminServiceCommerceSha256": "53ddfc7da16e87e5b3fa3e1703a48ad6203238464041c50f35ea806ca2efa5d3"
 }

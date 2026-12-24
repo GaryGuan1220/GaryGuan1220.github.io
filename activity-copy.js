@@ -5,7 +5,7 @@ window.ActivityCopyAdmin = (() => {
   const languages = { zh: '简体中文', en: 'English' };
   const sections = {
     intro: '活动概述', offer: '优惠说明', posting: '发布奖励', seller: '卖家成交奖励',
-    buyer: '买家返券', handover: '付款与验货', withdrawal: '提现减免',
+    buyer: '买家返券', handover: '付款与验货', withdrawal: '提现减免', footer: '页尾声明',
   };
   const tokenLabels = {
     posterLimit:'卖家名额', listingLimit:'件数', listingAmounts:'各件奖励', listingDays:'在售天数',
@@ -22,7 +22,7 @@ window.ActivityCopyAdmin = (() => {
 
   function changes(v) {
     const list = [];
-    for (const section of Object.keys(sections)) for (const locale of Object.keys(languages)) {
+    for (const section of v.sections) for (const locale of Object.keys(languages)) {
       const saved = v.data[locale].current[section];
       const draft = v.draft[locale][section];
       const edit = { locale, section };
@@ -70,8 +70,10 @@ window.ActivityCopyAdmin = (() => {
 
   function renderEditor(v) {
     const section = v.section;
-    const intro = section === 'intro', offer = section === 'offer';
+    const intro = section === 'intro', offer = section === 'offer', footer = section === 'footer';
+    const plain = intro || footer;
     byId('acHint').textContent = intro ? '显示在规则页最上方。活动日期和状态由系统维护。'
+      : footer ? '显示在所有活动及实时名额下方。每种语言限一段，留空并发布可隐藏该语言的声明。'
       : offer ? '显示在概述下方。清空某个语言的正文并发布，即可隐藏该语言的优惠说明。'
       : '每行一段。双花括号内的标记会自动显示实际数值，请保留完整标记。';
     const region = byId('acEditors');
@@ -86,11 +88,11 @@ window.ActivityCopyAdmin = (() => {
         <div class="ac-row"><h3><span class="ac-lang">${locale.toUpperCase()}</span>${label}</h3>
           <div class="ac-tools"><button type="button" id="acUndo-${locale}">撤销修改</button>
             <button type="button" id="acReset-${locale}">恢复默认</button></div></div>
-        ${intro ? '' : `<label for="acTitle-${locale}">章节标题</label>
+        ${plain ? '' : `<label for="acTitle-${locale}">章节标题</label>
           <input id="acTitle-${locale}" type="text" maxlength="80" autocomplete="off" lang="${locale}"/>`}
-        <div class="ac-row"><label for="acBody-${locale}">${intro ? '概述' : '正文'}</label>
+        <div class="ac-row"><label for="acBody-${locale}">${intro ? '概述' : footer ? '页尾声明' : '正文'}</label>
           <small id="acLength-${locale}"></small></div>
-        <textarea id="acBody-${locale}" rows="${intro ? 6 : 10}" maxlength="${intro ? 600 : 1800}" lang="${locale}"
+        <textarea id="acBody-${locale}" rows="${plain ? 6 : 10}" maxlength="${plain ? 600 : 1800}" lang="${locale}"
           placeholder="${offer ? (locale === 'zh' ? '填写本次活动的额外优惠说明…' : 'Describe this offer…') : ''}"></textarea>
         ${inputs ? `<div class="ac-insert">插入自动数值</div><div class="ac-tokens">${inputs}</div>` : ''}
       </article>`;
@@ -137,7 +139,9 @@ window.ActivityCopyAdmin = (() => {
   function previewHtml(lang, output) {
     return `<article lang="${lang}" data-ac-preview="${lang}"><h3>${languages[lang]}</h3>
       <p>${esc(output.period)}</p>
-      ${output.sections.map(section => `<section><h4>${esc(section.title)}</h4>
+      ${output.sections.map(section => section.id === 'footer'
+        ? `<footer>${esc(section.title)}</footer>`
+        : `<section><h4>${esc(section.title)}</h4>
         ${section.paragraphs.map(p => `<p>${esc(p)}</p>`).join('')}</section>`).join('')}
     </article>`;
   }
@@ -217,6 +221,8 @@ window.ActivityCopyAdmin = (() => {
       const data = await apiRequest(endpoint, {signal:v.controller.signal});
       if (!current(v)) return;
       v.data = data;
+      v.sections = Object.keys(sections).filter(key => data.zh.current[key] && data.en.current[key]);
+      if (!v.sections.includes(v.section)) v.section = 'intro';
       v.draft = structuredClone({zh:data.zh.current, en:data.en.current});
       const version = data.publishedAt ? '第 ' + data.revision + ' 版 · ' + formatDateTime(data.publishedAt,'Australia/Adelaide') + ' 发布（阿德莱德）'
         : '正在使用系统默认文案';
@@ -228,8 +234,8 @@ window.ActivityCopyAdmin = (() => {
             <button type="button" id="acReview" class="btn-dark"></button></div>
         </div>
         <div class="ac-tabs" role="group" aria-label="选择章节">
-          ${Object.entries(sections).map(([id,name]) =>
-            `<button type="button" data-ac-section="${id}">${name}</button>`).join('')}
+          ${v.sections.map(id =>
+            `<button type="button" data-ac-section="${id}">${sections[id]}</button>`).join('')}
         </div>
         <div class="ac-row ac-sub"><span id="acHint"></span><strong id="acPending" role="status"></strong></div>
         <div id="acError" role="alert"></div>

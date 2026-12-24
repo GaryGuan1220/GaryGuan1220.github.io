@@ -63,6 +63,7 @@
 #acPreviewText :is(h4,p) { overflow-wrap: anywhere; white-space: pre-wrap; }
 #acPreviewText h4 { font-size: 15px; font-weight: 700; }
 #acPreviewText article p { line-height: 1.7; margin-top: .5rem; color: #3e4f65; }
+#acPreviewText article footer { margin-top: 1.25rem; font-size: .75rem; line-height: 1.6; color: #59677b; overflow-wrap: anywhere; }
 #activityCopySection #acPublishError:not(:empty) { margin: .6rem 1rem 0; }
 @media (max-width: 1050px) {
   #acEditors, #acPreviewText { grid-template-columns: minmax(0,1fr); }
