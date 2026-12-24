@@ -1,6 +1,6 @@
 {
-  "release": "2026-12-24-ReOwn-Consignment-Photo",
+  "release": "2026-12-24-ReOwn-Consignment-Preview",
   "backendManifestSha256": "c66d7d179de1dd4edda025984f845330b7941646df77fb87e556e362fa5cd3b2",
-  "adminManifestSha256": "417750ea597e708420bd474ff8ef182a02238577b52f87d41033fbb83a2301e0",
+  "adminManifestSha256": "a43a47eb1924e135bc2cd50fecfe2b8d8a381df9160ec79e2292dad3f302db49",
   "adminServiceCommerceSha256": "33329e8688927f4390504ef272d8fadc7e2a16bde09d4ee68c33da5a116af995"
 }

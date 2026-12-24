@@ -290,10 +290,15 @@ window.ServiceDispatchAdmin = (() => {
       try{
         const command=make(action,id,new FormData(f));
         let preview;
-        if(command.quote?.lines.some(line=>line.accepted&&line.disposition==='STORE')){
+        // Both warehouse prepayments and consignment pickup are calculated by
+        // the server. Never show the unpriced input as the final confirmation.
+        if(command.quote?.lines.some(line=>line.accepted&&['STORE','CONSIGN'].includes(line.disposition))){
           const result=await api('/service-requests/'+requestId+'/quote-preview',{operationId:uid(),revision,...command});
           if(!current(g,t)||selected!==requestId||$('sdForm')!==f||!dialog.open)return;
           preview=result.currentQuote;
+          if(!preview || (command.quote.lines.some(line=>line.accepted&&line.disposition==='CONSIGN')&&!preview.consignmentPickup)){
+            throw new Error('未能核实本批取件费用，请刷新后再试。');
+          }
         }
         confirmation({title,scope,revision,command,action,preview});
       }catch(error){if($('sdForm')===f)$('sdFormError').textContent=error.message;}
