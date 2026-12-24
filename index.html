@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="service-resources.css?v=26031adebf56">
   <link rel="stylesheet" href="service-operations.css?v=47408009d273">
   <link rel="stylesheet" href="activity-copy.css?v=da6e69358456">
+  <link rel="stylesheet" href="admin-access.css?v=2ba401c301da">
 </head>
 <body class="bg-gray-50">
   <nav class="bg-white shadow-sm border-b">
@@ -28,24 +29,51 @@
     </div>
   </nav>
 
-  <div id="loginModal" class="fixed inset-0 bg-gray-700/50 flex items-center justify-center z-50">
-    <form id="adminLoginForm" onsubmit="event.preventDefault(); login();" class="bg-white rounded-xl shadow-xl p-8 max-w-md w-full mx-4">
-      <h2 class="text-2xl font-bold mb-6 text-center">管理员登录</h2>
-      <div class="mb-4">
-        <label for="loginEmail" class="block text-gray-700 mb-2">邮箱</label>
-        <input id="loginEmail" type="email" autocomplete="username" required class="w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500" placeholder="admin@example.com" />
-      </div>
-      <div class="mb-6">
-        <label for="loginPassword" class="block text-gray-700 mb-2">密码</label>
-        <input id="loginPassword" type="password" autocomplete="current-password" required class="w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500" placeholder="输入密码" />
-      </div>
-      <button type="submit" id="adminLoginSubmit" class="w-full bg-red-600 text-white py-3 rounded-lg hover:bg-red-700 font-semibold">登录</button>
-      <p class="text-sm text-gray-500 mt-4 text-center">仅限已获授权的管理员登录</p>
-      <details class="mt-3 text-sm text-gray-600"><summary class="cursor-pointer">忘记密码？</summary>
-        <p class="mt-2">在 ReOwn App 登录页选择“忘记密码”，使用同一管理员邮箱重置后，再回来登录。重置密码不会授予管理员权限。</p>
-        <p class="mt-2">需要帮助：<a class="underline" href="mailto:reownapp.support@gmail.com">reownapp.support@gmail.com</a></p>
-      </details>
-    </form>
+  <div id="loginModal" role="dialog" aria-modal="true" aria-label="ReOwn 管理后台">
+    <div class="access-card">
+      <div class="access-brand"><strong>ReOwn</strong><span>管理后台</span></div>
+      <form id="adminLoginForm" onsubmit="event.preventDefault(); login();" aria-labelledby="adminLoginTitle">
+        <h2 id="adminLoginTitle">管理员登录</h2>
+        <p class="access-intro">仅限已获授权的管理员登录</p>
+        <p class="access-notice" id="loginResetNotice" role="status" hidden></p>
+        <label for="loginEmail">邮箱</label>
+        <input id="loginEmail" type="email" autocomplete="username" autocapitalize="none" required placeholder="输入管理员邮箱">
+        <div class="access-row">
+          <label for="loginPassword">密码</label>
+          <button type="button" id="forgotPassword" aria-controls="adminRecoveryForm">忘记密码？</button>
+        </div>
+        <input id="loginPassword" type="password" autocomplete="current-password" required placeholder="输入密码">
+        <button type="submit" id="adminLoginSubmit" class="access-primary">登录</button>
+        <p class="access-footer">首次登录？<button type="button" id="firstPassword" aria-controls="adminRecoveryForm">通过邮箱设置密码</button></p>
+      </form>
+      <form id="adminRecoveryForm" aria-labelledby="recoveryTitle" novalidate hidden>
+        <h2 id="recoveryTitle">设置新密码</h2>
+        <p class="access-intro">验证管理员邮箱后即可设置或修改密码。</p>
+        <label for="recoveryEmail">管理员邮箱</label>
+        <div class="access-send">
+          <input id="recoveryEmail" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="100" placeholder="输入邮箱">
+          <button id="recoverySend" type="button">发送验证码</button>
+        </div>
+        <p id="recoveryStatus" class="access-hint" role="status" hidden></p>
+        <label for="recoveryCode">邮箱验证码</label>
+        <input id="recoveryCode" type="text" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" required aria-describedby="recoveryCodeHint" placeholder="粘贴邮件中的完整重置码">
+        <p class="access-hint" id="recoveryCodeHint">请在 15 分钟内使用最新的验证码。</p>
+        <div class="access-row">
+          <label for="recoveryPassword">新密码</label>
+          <button type="button" id="recoveryShow" aria-pressed="false" aria-controls="recoveryPassword recoveryConfirm">显示密码</button>
+        </div>
+        <input id="recoveryPassword" type="password" required autocomplete="new-password" aria-describedby="recoveryPasswordHint" placeholder="输入新密码">
+        <p id="recoveryPasswordHint" class="access-hint">至少 12 个字符，最多 72 个字节。</p>
+        <label for="recoveryConfirm">确认新密码</label>
+        <input id="recoveryConfirm" type="password" autocomplete="new-password" required placeholder="再次输入新密码">
+        <p id="recoveryError" class="access-error" role="alert" hidden></p>
+        <button type="submit" id="recoverySubmit" class="access-primary">保存新密码</button>
+        <div class="access-footer access-row">
+          <button id="recoveryBack" type="button">← 返回登录</button>
+          <a href="mailto:reownapp.support@gmail.com">联系支持</a>
+        </div>
+      </form>
+    </div>
   </div>
 
   <div id="mainContent" class="hidden">
@@ -1233,7 +1261,8 @@
     <div id="detailDrawerBody" class="p-4 space-y-3 text-sm"></div>
   </aside>
 
-  <script src="app.js?v=dcc523c017be"></script>
+  <script src="app.js?v=7c445ff0439d"></script>
+  <script src="admin-recovery.js?v=fdc7bb7c3cc0"></script>
   <script src="activity-copy.js?v=d54edaa1ea58"></script>
   <script src="support-chat.js?v=bf8933905304"></script>
   <script src="service-commerce.js?v=53ddfc7da16e"></script>
@@ -1329,7 +1358,6 @@
     body > nav > div > div { height: auto; flex-wrap: wrap; gap: .4rem; padding: .65rem 0; }
     body > nav h1 { font-size: 1.05rem; }
     #adminName { max-width: 32vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #adminLoginForm { max-height: 95dvh; overflow-y: auto; padding: 1.25rem; }
     #mainContent .card { padding: .75rem; }
     #mainContent .title { font-size: 1.4rem; }
     #mainContent :is(input,textarea,select), #adminModalPanel :is(input,textarea,select) { font-size: 1rem; }

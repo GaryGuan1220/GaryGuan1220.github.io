@@ -17,7 +17,12 @@ const API_BASE_URL = (() => {
 })();
 
 let authToken = localStorage.getItem('adminToken') || '';
-let adminUser = JSON.parse(localStorage.getItem('adminUser') || 'null');
+let adminUser = null;
+try {
+  adminUser = JSON.parse(localStorage.getItem('adminUser') || 'null');
+} catch {
+  localStorage.removeItem('adminUser');
+}
 
 const state = {
   currentSection: 'dashboard',
@@ -2324,7 +2329,7 @@ async function downloadExport(resource) {
 
 let loginSubmitting = false;
 async function login() {
-  if (loginSubmitting) return;
+  if (loginSubmitting || window.AdminRecovery?.isOpen()) return;
   const email = getInputValue('loginEmail');
   const password = document.getElementById('loginPassword')?.value || '';
 
@@ -2393,6 +2398,7 @@ function getAdminRootUrl() {
 }
 
 function clearAdminSession() {
+  window.AdminRecovery?.reset();
   window.ActivityCopyAdmin?.clear();
   clearLaunchCampaigns();
   toggleAdminNavigation(false);
@@ -2480,6 +2486,7 @@ function renderLoggedOutState(options = {}) {
 }
 
 function renderAuthenticatedState() {
+  window.AdminRecovery?.reset();
   document.getElementById('loginModal')?.classList.add('hidden');
   document.getElementById('mainContent')?.classList.remove('hidden');
   setText('adminName', adminUser?.nickname || adminUser?.email || '管理员');
@@ -7958,6 +7965,11 @@ async function saveFeatureFlags() {
 window.onload = async () => {
   initializeMovingWorkflowTimeWheels();
 
+  // An incomplete saved session must not block access to password recovery.
+  if (authToken && !adminUser) {
+    authToken = '';
+    localStorage.removeItem('adminToken');
+  }
   if (authToken && adminUser) {
     renderAuthenticatedState();
 

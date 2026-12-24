@@ -1,0 +1,115 @@
+/* Keep the two signed-out forms usable even if the utility CSS CDN is offline. */
+#loginModal {
+  --accent: #c92330;
+  --muted: #566478;
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #f5f6f9;
+  padding: clamp(16px, 4vw, 36px);
+  color: #182234;
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+}
+#loginModal, #loginModal * { box-sizing: border-box; }
+#loginModal.hidden, #loginModal [hidden], #mainContent.hidden, body:has(#loginModal:not(.hidden)) > nav { display: none !important; }
+#loginModal .access-card {
+  margin: auto;
+  width: min(100%, 440px);
+  background: white;
+  padding: clamp(22px, 5vw, 36px);
+  border-radius: 20px;
+  border: 1px solid #e3e7ee;
+  box-shadow: 0 12px 40px #1a29440a, 0 2px 5px #1a294405;
+}
+#loginModal .access-brand, #loginModal .access-row, #loginModal .access-send {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#loginModal .access-brand { margin-bottom: 22px; }
+#loginModal .access-brand strong { color: var(--accent); font-size: 24px; line-height: 1; font-weight: 800; letter-spacing: -.9px; }
+#loginModal .access-brand span { border-left: 1px solid #ced4df; line-height: 1.15; padding-left: 12px; color: var(--muted); font-size: 14px; }
+#loginModal .access-row { justify-content: space-between; }
+#loginModal h2 { font-size: 25px; line-height: 1.32; font-weight: 700; margin: 0; }
+#loginModal p { margin: 0; }
+#loginModal .access-intro { margin-top: 5px; color: var(--muted); font-size: 14px; }
+#loginModal label { display: block; font-size: 14px; font-weight: 600; }
+#loginModal form > label, #loginModal .access-row { margin: 17px 0 6px; }
+#loginModal input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  min-height: 46px;
+  border: 1px solid #cad2de;
+  background: white;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.4;
+}
+#loginModal input::placeholder { color: #788599; font-size: 14px; }
+#loginModal input:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px #c9233017; }
+#loginModal [aria-invalid=true] { border-color: var(--accent); }
+#loginModal button, #loginModal a {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: none;
+}
+#loginModal button:disabled { cursor: not-allowed; opacity: .58; }
+#loginModal :is(button,a):focus-visible { outline: 3px solid #315f9f; outline-offset: 3px; }
+#loginModal .access-primary {
+  display: block;
+  width: 100%;
+  margin-top: 22px;
+  color: white;
+  background: var(--accent);
+  line-height: 1.5;
+  font-size: 16px;
+  padding: 12px;
+  border-radius: 10px;
+}
+#loginModal .access-primary:hover:not(:disabled) { background: #ac1824; }
+#loginModal .access-send { gap: 8px; }
+#loginModal .access-send button {
+  flex: none;
+  min-width: 100px;
+  padding: 0 11px;
+  min-height: 46px;
+  border-radius: 10px;
+  background: #fff1f2;
+  border: 1px solid #f7cace;
+}
+#loginModal .access-send button:hover:not(:disabled) { background: #ffe2e5; }
+#loginModal .access-hint { color: var(--muted); margin-top: 6px; font-size: 13px; }
+#loginModal .access-notice, #loginModal .access-error { padding: 10px 12px; margin-top: 14px; font-size: 14px; border-radius: 8px; }
+#loginModal .access-notice { background: #ecfdf5; color: #07634a; }
+#loginModal .access-error { background: #fff1f2; color: #a91325; }
+#loginModal #recoveryStatus { color: #14634e; }
+#loginModal .access-footer { margin: 18px 0 0; font-size: 14px; color: var(--muted); text-align: center; }
+#loginModal .access-footer a { color: var(--muted); }
+#loginModal .access-footer :is(button,a):hover { text-decoration: underline; }
+#loginModal .access-row button, #loginModal .access-footer :is(button,a) { padding-block: 8px; margin-block: -8px; }
+@media (max-width: 480px) {
+  #loginModal { padding: 12px; }
+  #loginModal .access-card { padding: 22px 18px; border-radius: 16px; }
+  #loginModal .access-brand { margin-bottom: 16px; }
+  #loginModal form > label, #loginModal .access-row { margin-top: 14px; }
+  #loginModal .access-send button { min-width: 94px; padding-inline: 8px; }
+}
+@media (max-height: 680px) {
+  #loginModal { padding-block: 8px; }
+  #loginModal .access-card { padding-block: 16px; }
+  #loginModal .access-brand { margin-bottom: 12px; }
+  #loginModal form > label, #loginModal .access-row { margin-top: 10px; }
+  #loginModal .access-primary, #loginModal .access-footer { margin-top: 16px; }
+}
