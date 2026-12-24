@@ -1,6 +1,6 @@
 {
-  "release": "2026-12-24-ReOwn-Activity-Footer",
-  "backendManifestSha256": "91207b236bd486796ef5150e14ee93eb5b11c7cc4bc59f504c019e28df2d668e",
-  "adminManifestSha256": "445625eea44269182f49de98dec786b8d5e4df56cd359ebbc1c6026d75701495",
-  "adminServiceCommerceSha256": "53ddfc7da16e87e5b3fa3e1703a48ad6203238464041c50f35ea806ca2efa5d3"
+  "release": "2026-12-24-ReOwn-Consignment-Photo",
+  "backendManifestSha256": "c66d7d179de1dd4edda025984f845330b7941646df77fb87e556e362fa5cd3b2",
+  "adminManifestSha256": "417750ea597e708420bd474ff8ef182a02238577b52f87d41033fbb83a2301e0",
+  "adminServiceCommerceSha256": "33329e8688927f4390504ef272d8fadc7e2a16bde09d4ee68c33da5a116af995"
 }

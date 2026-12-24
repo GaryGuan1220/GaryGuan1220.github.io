@@ -371,6 +371,8 @@ window.ServiceCommerceAdmin = (() => {
     return [['STORE','寄存'],['CONSIGN','寄卖']];
   }
   function storagePriceNote(i){
+    if(i.kind==='CONSIGN'&&i.originalKind==='STORE'&&i.pricing?.pickupPolicy)return '已在库转寄卖，无需再次取件。确认时锁定佣金，约定寄卖期内免仓租。';
+    if(i.kind==='CONSIGN'&&i.pricing?.pickupPolicy)return '约定期内免仓租。取件单独结算，佣金按确认报价时的费率和实际成交价计算。';
     if(i.kind==='CONSIGN'&&commissionOnlyTerms(i))return '寄卖按成交价抽成，约定仓期内的保管已包含在服务费中。';
     if(i.furnitureQuoteNeedsReview && !i.activeTerms)return '实际交接的家具与原报价清单有差异，请重新核对整单人工月价。';
     if(i.quotedStorageMonthlyCents!=null){
@@ -393,6 +395,7 @@ window.ServiceCommerceAdmin = (() => {
       deadline=new Intl.DateTimeFormat('en-CA',{timeZone:'Australia/Adelaide',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(Date.parse(i.receipt.at)+i.expectedStorageDays*86400000));
     }
     return message(storagePriceNote(i)+' 请核对委托期限。')+
+      (i.conversionCommissionBasisPoints!=null?message('在库转寄卖免取件费。当前佣金 '+i.conversionCommissionBasisPoints/100+'%，货主确认转寄卖时锁定。'):'')+
       (i.furnitureQuoteNeedsReview&&!i.activeTerms?field('reviewedFurnitureMonthly','按实际交接重新报价 · 整单家具／30天（A$，同单已报价可沿用）','number',i.offeredTerms?.storageCharge?.wholeFurnitureMonthlyCents!=null?i.offeredTerms.storageCharge.wholeFurnitureMonthlyCents/100:'','min="0" max="1000000" step="0.01"',false):'')+
       select('kind','服务类型',termKinds(i))+
       select('requestId','关联申请',[['','无关联申请'],...i.requests.filter(q=>['PENDING','PROCESSING'].includes(q.status)&&q.kind!=='RETURN').map(q=>[q.id,`${label(q.kind)} · ${q.quantity} 件`])])+
@@ -422,7 +425,8 @@ window.ServiceCommerceAdmin = (() => {
       if(consign&&i.kind==='STORE'&&Number(fields.asking.value)===0&&Number(fields.minimum.value)===0){
         fields.asking.value='';fields.minimum.value='';
       }
-      fields.commission.value=consign?(i.pricing.commissionBasisPoints??i.pricing.standardCommissionBasisPoints??3000)/100:0;
+      const conversion=i.kind==='STORE'?i.conversionCommissionBasisPoints:undefined;
+      fields.commission.value=consign?(conversion??i.pricing.commissionBasisPoints??i.pricing.standardCommissionBasisPoints??3000)/100:0;
       fields.commission.readOnly=true;
     };
     fields.kind.addEventListener('change',toggle);toggle();

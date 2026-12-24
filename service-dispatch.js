@@ -152,7 +152,7 @@ window.ServiceDispatchAdmin = (() => {
     display.textContent=`${source} · 二手估值 ${money(result.resaleCents)}，直接成本 ${money(result.directCostsCents)}，利润与滞销预留 ${money(result.reserveCents)}，建议买断价 ${money(result.suggestedCents)}。`;
   }
   function quoteView(q){const f=detail.form,accepted=q.lines.filter(l=>l.accepted),buyout=accepted.filter(l=>l.disposition==='BUYOUT').reduce((s,l)=>s+l.amountCents,0),consign=accepted.filter(l=>l.disposition==='CONSIGN').reduce((s,l)=>s+l.amountCents,0),feeLines=q.transport?previewTransport(q.transport):q.fees,fees=feeLines.reduce((s,l)=>s+l.amountCents,0);
-    return card('逐件金额 · 每行是该行全部数量的合计',q.lines.map(l=>kv(f.items.find(i=>i.id===l.itemId)?.name||l.itemId,`${l.accepted?label(l.disposition):'不承接'} / ${money(l.amountCents)}${l.disposition==='CONSIGN'?' / 成交佣金 '+l.commissionBasisPoints/100+'%':''}`)+msg(l.note)).join(''))+card('费用与预约款',feeLines.map(l=>kv(l.label,money(l.amountCents))).join('')+kv('回收报价合计',money(buyout))+kv('寄卖预计售价（尚未成交）',money(consign))+kv('服务费合计',money(fees))+kv('预约款（按下方规则抵扣或退还）',money(q.reservationCents))+msg(q.reservationTerms)+(accepted.length&&accepted.every(l=>l.disposition==='BUYOUT')?kv('回收款扣除服务费后的预计净额',money(Math.max(0,buyout-fees)))+(fees>buyout?kv('仍需支付服务费',money(fees-buyout)):''):'')+msg('回收款、寄卖预计收入、服务费和预约款分别列示；预约款不再重复计入服务费。'))+card('方案条件',kv('车型建议',q.vehicle)+kv('取货时段建议',q.pickupWindow)+kv('报价有效至',time(q.expiresAt))+msg('寄存 / 寄卖：'+q.storageTerms)+msg('改约与取消：'+q.cancellationTerms)+msg(q.notes));
+    return card('逐件金额 · 每行是该行全部数量的合计',q.lines.map(l=>kv(f.items.find(i=>i.id===l.itemId)?.name||l.itemId,`${l.accepted?label(l.disposition):'不承接'} / ${money(l.amountCents)}${l.disposition==='CONSIGN'?' / 成交佣金 '+l.commissionBasisPoints/100+'%':''}`)+msg(l.note)).join(''))+card('费用与预约款',feeLines.map(l=>kv(l.label,money(l.amountCents))).join('')+kv('回收报价合计',money(buyout))+kv('寄卖预计售价（尚未成交）',money(consign))+(q.consignmentPickup?kv('寄卖取件计费依据',q.consignmentPickup.quantity+' 件 / '+q.consignmentPickup.volumeLitres/1000+' m³'+(q.consignmentPickup.onRouteSmallItems?' · 顺路免费':' · 交接后整批另收')):kv('服务费合计',money(fees)))+kv('预约款（按下方规则抵扣或退还）',money(q.reservationCents))+msg(q.reservationTerms)+(accepted.length&&accepted.every(l=>l.disposition==='BUYOUT')?kv('回收款扣除服务费后的预计净额',money(Math.max(0,buyout-fees)))+(fees>buyout?kv('仍需支付服务费',money(fees-buyout)):''):'')+msg('回收款、寄卖预计收入、服务费和预约款分别列示；预约款不再重复计入服务费。'))+card('方案条件',kv('车型建议',q.vehicle)+kv('取货时段建议',q.pickupWindow)+kv('报价有效至',time(q.expiresAt))+msg('寄存 / 寄卖：'+q.storageTerms)+msg('改约与取消：'+q.cancellationTerms)+msg(q.notes));
   }
   function field(n,t,type='text',value='',extra='',required=true){return `<label class="sc-field ${type==='textarea'?'sc-wide':''}"><span>${esc(t)}</span>${type==='textarea'?`<textarea name="${n}" ${required?'required':''} rows="3" maxlength="2000">${esc(value)}</textarea>`:`<input name="${n}" type="${type}" value="${esc(value)}" ${required?'required':''} ${type==='datetime-local'?'step="1"':''} ${extra}>`}</label>`;}
   const select=(n,t,opts,value)=>`<label class="sc-field"><span>${esc(t)}</span><select name="${n}" required>${opts.map(([v,t])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
@@ -168,10 +168,11 @@ window.ServiceDispatchAdmin = (() => {
     const dialog=$('sdDialog');
     dialog.innerHTML=`<h3 id="sdDialogTitle">收费与交易立减</h3><form id="sdPricingForm">
       <div class="sc-form-grid">
-        ${amount('first','前 10 名寄卖优惠 (%)',consignment.firstBasisPoints/100)}
-        ${amount('second','第 11–30 名寄卖优惠 (%)',consignment.secondBasisPoints/100)}
-        ${amount('standard','寄卖标准费率 (%)',consignment.standardBasisPoints/100)}
-        ${int('days','上架后优惠天数',consignment.promotionDays,1,90)}
+        ${amount('promotion','寄卖活动佣金 (%)',consignment.promotionBasisPoints/100)}
+        ${amount('standard','寄卖常规佣金 (%)',consignment.standardBasisPoints/100)}
+        ${field('promotionEndsOn','活动最后一天（阿德莱德当地时间，含当天）','date',consignment.promotionEndsOn)}
+        ${msg('客户确认报价时锁定费率。活动结束后未确认的优惠报价需重新报价。约定期内免仓租，取件费在交接时独立结算，不抵佣金。')}
+        ${msg('顺路小件 1–2 件且合计不超过 1 m³ 可免取件费。其他按批取较高档。1 / 2 / 4 m³ 以内及超过 4 m³，或 1–3 / 4–5 / 6–7 / 8 件以上，依次收 A$30 / 50 / 70 / 100。')}
         ${boxes.map(([k,label])=>amount(k,label+'月价（A$／箱）',storage[k].monthlyCents/100)+sizes.map(([size,short])=>
           field(k+size,label+short+'（cm）','number',storage[k].dimensions?.[size]??'','min="1" max="300" step="1"',false)).join('')).join('')}
         ${amount('minimumFurniture','家具整单月价起点（A$）',storage.furnitureMinimumCents/100)}
@@ -201,8 +202,8 @@ window.ServiceDispatchAdmin = (() => {
           return [key,{monthlyCents:value(key,100),dimensions}];
         }));
         await api('/service-requests/admin/pricing',{revision:settings.revision,rules:{
-          consignment:{firstBasisPoints:value('first',100),secondBasisPoints:value('second',100),
-            standardBasisPoints:value('standard',100),promotionDays:value('days')},
+          consignment:{promotionBasisPoints:value('promotion',100),standardBasisPoints:value('standard',100),
+            promotionEndsOn:String(data.get('promotionEndsOn'))},
           storage:{...storageBoxes,furnitureMinimumCents:value('minimumFurniture',100),
             furnitureCentsPerM3Per30Days:value('furnitureRate',100)},
           productInstantDiscount:{amountCents:value('instantDiscount',100),minimumCents:value('instantDiscountMinimum',100)},
@@ -231,9 +232,9 @@ window.ServiceDispatchAdmin = (() => {
       const q=d.currentQuote, moving=f.kind==='MOVING', rate=d.pricing?.commissionBasisPoints;
       title='逐件报价';
       body=msg('每行金额是该行全部件数合计。寄存及搬运物品的商品金额填零。');
-      if(rate!=null)body+=msg(`本单寄卖成交服务费 ${rate/100}%${d.pricing.promotionPosition?'（优惠第 '+d.pricing.promotionPosition+' 位）':''}。`);
-      if(d.pricing?.promotionDays&&rate!==d.pricing.standardCommissionBasisPoints)
-        body+=msg(`首上架后 ${d.pricing.promotionDays} 天内下单享该费率，此后按 ${d.pricing.standardCommissionBasisPoints/100}%。`);
+      if(rate!=null)body+=msg(`本单寄卖成交佣金 ${rate/100}%，客户确认报价后锁定。`);
+      if(d.pricing?.promotionEndsOn&&rate!==d.pricing.standardCommissionBasisPoints)
+        body+=msg(`活动截至阿德时间 ${d.pricing.promotionEndsOn} 当天。逾期未确认须重新报价。`);
       if(!moving)body+=msg('寄存接受箱子和家具，每 30 天计一个月。寄卖家具按成交价抽成。');
       const estimate=d.events?.filter(e=>e.type==='SUBMIT').at(-1)?.storageEstimate;
       if(estimate)body+=msg(estimate);
@@ -252,12 +253,13 @@ window.ServiceDispatchAdmin = (() => {
           ${amount('commission'+n,'寄卖成交服务费 %',current)}
           ${!moving?select('storageKind'+n,'寄存计价类型',storageChoices(d.pricing),l?.storageKind??d.storageKinds?.[i.id]??'REGULAR_BOX'):''}
           ${!moving?amount('boxMonthly'+n,'人工报价 · 每箱每 30 天（A$）',l?.boxMonthlyCents!=null?l.boxMonthlyCents/100:''):''}
-          ${!moving?field('estimatedVolume'+n,'每件家具预计占用体积（升，可选）','number',l?.estimatedVolumeLitres??'', 'min="1" max="8000000" step="1"',false):''}
+          ${!moving?field('estimatedVolume'+n,'每件家具体积（升，寄卖必填）','number',l?.estimatedVolumeLitres??'', 'min="1" max="8000000" step="1"',false):''}
           ${field('note'+n,'逐件说明 / 不承接原因','textarea',l?.note||'', '',false)}
           ${!moving?buyoutFields(n):''}</div></fieldset>`;
       }).join('');
       if(moving)body+=transportFields(q?.pricing?.transport);
       else {
+        body+='<div id="sdPickupBlock" class="sc-wide" hidden><label class="sc-field"><span>已确认顺路小件取件（1–2 件且合计不超过 1 m³）</span><input type="checkbox" name="onRouteSmallItems" '+(q?.consignmentPickup?.onRouteSmallItems?'checked':'')+'></label><p id="sdPickupHint" role="status"></p></div>';
         const monthlyCents=q?.pricing?.commissionOnly ? q.furnitureMonthlyCents : undefined;
         const initialMonthlyCents=monthlyCents??d.pricing?.storage?.furnitureMinimumCents;
         body+=amount('furnitureMonthly','人工报价 · 本单全部寄存家具合计每 30 天（A$）',initialMonthlyCents==null?'':initialMonthlyCents/100);
@@ -305,6 +307,19 @@ window.ServiceDispatchAdmin = (() => {
       const moving=detail.form.kind==='MOVING';
       f.elements.reservation.readOnly=!moving;
       if(!moving)f.elements.reservation.value=0;
+      if(!moving) {
+        const batch=accepted.filter(n=>f.elements['kind'+n].value==='CONSIGN');
+        const route=f.elements.onRouteSmallItems;
+        $('sdPickupBlock').hidden=!batch.length;
+        const quantity=batch.reduce((n,k)=>n+detail.form.items[k].quantity,0);
+        const litres=batch.reduce((n,k)=>n+detail.form.items[k].quantity*Number(f.elements['estimatedVolume'+k].value),0);
+        const measured=batch.length && batch.every(k=>Number(f.elements['estimatedVolume'+k].value)>0);
+        route.disabled=!measured||quantity>2||litres>1000;
+        if(route.disabled)route.checked=false;
+        const tier=Math.max(quantity<=3?0:quantity<=5?1:quantity<=7?2:3,litres<=1000?0:litres<=2000?1:litres<=4000?2:3);
+        const fee=route.checked?0:[30,50,70,100][tier];
+        $('sdPickupHint').textContent=measured?'整批寄卖 '+quantity+' 件，合计 '+litres/1000+' m³。交接后单独收取 A$'+fee+' 取件费。未售不收佣金。':'请填写全部寄卖行的每件搬运体积，1 m³ 为 1000 升。';
+      }
       const hasStorage=accepted.some(n=>f.elements['kind'+n].value==='STORE');
       f.elements.reservation.closest('label').style.display=hasStorage?'none':'';
       const monthly=f.elements.furnitureMonthly;
@@ -314,6 +329,7 @@ window.ServiceDispatchAdmin = (() => {
       }
     };
     f.addEventListener('change',refreshDeposit);
+    f.addEventListener('input',e=>{if(e.target.name?.startsWith('estimatedVolume'))refreshDeposit();});
     detail.form.items.forEach((_,n)=>{
       const fields=f.elements,kind=fields['kind'+n],accept=fields['accept'+n],price=fields['price'+n],commission=fields['commission'+n];
       const applied=fields['appliedMarketAssessment'+n];
@@ -348,7 +364,8 @@ window.ServiceDispatchAdmin = (() => {
           }
           boxMonthly.closest('label').style.display=boxMonthly.disabled?'none':'';
           const volume=fields['estimatedVolume'+n];
-          volume.disabled=storageKind.disabled||storageKind.value!=='FURNITURE';
+          volume.required=accept.checked&&kind.value==='CONSIGN';
+          volume.disabled=!volume.required&&(storageKind.disabled||storageKind.value!=='FURNITURE');
           volume.closest('label').style.display=volume.disabled?'none':'';
           refreshDeposit();
         }
@@ -387,6 +404,7 @@ window.ServiceDispatchAdmin = (() => {
         destinationStairs:n('destinationStairs'),simpleAssembly:d.has('simpleAssembly')}:null;
       if(transport?.drivingCents&&!transport.drivingMinutes)throw Error('有行驶费时请填写载物行驶时长。');
       return {quote:{id:uid(),currency:'AUD',expiresAt:stamp('expires'),lines,fees:[],...(transport?{transport}:{}),
+        ...(d.has('onRouteSmallItems')?{onRouteSmallItems:true}:{}),
         ...(d.has('furnitureMonthly')?{furnitureMonthlyCents:m('furnitureMonthly')}:{}),
         ...(buyoutEstimates.length?{buyoutEstimates}:{}),
         ...(detail.pricing?.revision!==undefined?{pricingRevision:detail.pricing.revision}:{}),
