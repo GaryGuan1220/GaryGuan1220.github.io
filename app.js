@@ -3122,7 +3122,9 @@ async function loadUsers(page = 1) {
             ? '<span class="text-red-600 font-semibold">已封禁</span>'
             : '<span class="text-green-700 font-semibold">正常</span>';
 
-          const roleTag = user.isAdmin
+          const roleTag = user.isOwnerAdmin
+            ? '<span class="text-purple-700 font-semibold">最高管理员</span>'
+            : user.isAdmin
             ? '<span class="text-purple-700 font-semibold">管理员</span>'
             : '<span class="text-gray-700 font-semibold">普通用户</span>';
 
@@ -3141,7 +3143,7 @@ async function loadUsers(page = 1) {
                 <input
                   aria-label="选择用户 ${user.id}"
                   type="checkbox"
-                  class="user-checkbox"
+                  ${user.isOwnerAdmin ? 'disabled title="最高管理员不参与批量操作"' : 'class="user-checkbox"'}
                   data-id="${user.id}"
                   ${checked ? 'checked' : ''}
                   onchange="toggleUserSelection(${user.id}, this.checked)"
@@ -3168,6 +3170,7 @@ async function loadUsers(page = 1) {
                     onclick="openUserDetail(${user.id})"
                     class="action-btn action-btn-blue"
                   >详情</button>
+                  ${user.isOwnerAdmin ? '<span class="text-gray-500 text-sm">账号受保护</span>' : `
                   <button
                     type="button"
                     aria-label="修改用户 ${user.id} 角色"
@@ -3181,7 +3184,7 @@ async function loadUsers(page = 1) {
                     title="修改发布权限"
                     onclick="changeUserPublishPermission(${user.id}, '${(user.publishPermission?.status || 'ACTIVE')}')"
                     class="action-btn action-btn-amber"
-                  >发布权限</button>
+                  >发布权限</button>`}
                   <button
                     type="button"
                     aria-label="添加用户 ${user.id} 管理员备注"
@@ -3395,7 +3398,7 @@ async function openUserDetail(userId) {
         <div><span class="font-semibold">邮箱：</span>${escapeHtml(maskEmail(user.email || '-'))}</div>
         <div><span class="font-semibold">注册时间：</span>${formatDateTime(user.createdAt)}</div>
         <div><span class="font-semibold">更新时间：</span>${formatDateTime(user.updatedAt)}</div>
-        <div><span class="font-semibold">角色：</span>${user.isAdmin ? 'admin' : 'user'}</div>
+        <div><span class="font-semibold">角色：</span>${user.isOwnerAdmin ? '最高管理员（受保护）' : user.isAdmin ? 'admin' : 'user'}</div>
         <div><span class="font-semibold">封禁状态：</span>${user.isBanned ? '已封禁' : '正常'}</div>
         <div><span class="font-semibold">发布权限：</span>${escapeHtml(publishPermission.status || 'ACTIVE')} ${publishPermission.reason ? `（${escapeHtml(publishPermission.reason)}）` : ''}</div>
         <div><span class="font-semibold">商品数：</span>${user._count?.items || 0}</div>
